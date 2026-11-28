@@ -541,10 +541,28 @@ export default function Stage({
               if (v.pan == null || v.tilt == null) return null;
               const direction = headDirection(shownF, v);
               if (direction == null) return null;
-              const signedTilt = (clamp(v.tilt, 0, 100) - 50) / 50;
-              const absTilt = Math.abs(signedTilt);
-              const effectiveDir = signedTilt < 0 ? direction + Math.PI : direction;
-              const reach = absTilt < 0.015 ? 0 : 0.56 * Math.pow(absTilt, 0.85);
+              const tiltSpec = state.config?.attrs?.tilt || { min: -135, max: 135 };
+              const tiltSpan = (tiltSpec.max ?? 135) - (tiltSpec.min ?? -135);
+              const tiltDeg =
+                tiltSpan !== 0
+                  ? (tiltSpec.min ?? -135) + (clamp(v.tilt, 0, 100) / 100) * tiltSpan
+                  : ((clamp(v.tilt, 0, 100) - 50) / 50) * 135;
+              const absDeg = Math.abs(tiltDeg);
+              const effectiveDir = tiltDeg < 0 ? direction + Math.PI : direction;
+              // Physically: 0° points straight down (reach=0), reaches max horizontal throw at 90°,
+              // then shortens again past 90° as the head tilts up toward the ceiling.
+              let reach;
+              let floorSpotOpacity = 1;
+              if (absDeg < 1.5) {
+                reach = 0;
+              } else if (absDeg <= 90) {
+                reach = 0.46 * Math.sin((absDeg * Math.PI) / 180);
+                floorSpotOpacity = absDeg <= 72 ? 1 : clamp(1 - (absDeg - 72) / 22, 0, 1);
+              } else {
+                const upNorm = clamp((absDeg - 90) / Math.max(25, Math.abs(tiltSpec.max ?? 135) - 90), 0, 1);
+                reach = 0.46 * (1 - 0.72 * Math.pow(upNorm, 1.1));
+                floorSpotOpacity = 0;
+              }
               const [tx, ty] =
                 reach === 0
                   ? [sx, sy]
@@ -552,11 +570,15 @@ export default function Stage({
                       clamp(shownF.x + Math.cos(effectiveDir) * reach, 0.02, 0.98),
                       clamp(shownF.y + Math.sin(effectiveDir) * reach, 0.02, 0.98),
                     );
-              const zoomScale = typeof v.zoom === "number" ? 0.72 + (clamp(v.zoom, 0, 100) / 100) * 0.6 : 1;
+              const zoomNorm = typeof v.zoom === "number" ? clamp(v.zoom, 0, 100) / 100 : 0.35;
               const dist = Math.hypot(tx - sx, ty - sy);
-              const endHalf = clamp((14 + dist * 0.14) * zoomScale, 12, 34);
-              const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf: 3.5, endHalf });
-              const spotRadius = Math.round((geom ? geom.r1 : 15 * zoomScale));
+              const startHalf = 2.8 + zoomNorm * 5.2;
+              const endHalf = clamp(9 + zoomNorm * 34 + dist * (0.05 + zoomNorm * 0.14), 9, 50);
+              const blur = Number((1.6 + zoomNorm * 8.4).toFixed(2));
+              const zoomDiffusion = 1 - zoomNorm * 0.24;
+              const upwardFade = absDeg > 90 ? 1 - clamp((absDeg - 90) / 60, 0, 0.32) : 1;
+              const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf, endHalf });
+              const spotRadius = Math.round(geom ? geom.r1 : 10 + zoomNorm * 22);
               return {
                 id: f.id,
                 mode: "head",
@@ -565,8 +587,10 @@ export default function Stage({
                 tx,
                 ty,
                 spotRadius,
+                floorSpotOpacity,
+                blur,
                 color,
-                opacity: level * 0.78 * staleFactor,
+                opacity: level * 0.84 * zoomDiffusion * upwardFade * staleFactor,
                 geom,
               };
             }
@@ -696,23 +720,31 @@ export default function Stage({
               );
             })}
             {beamModels.map((item) => {
-              if (!item.geom) return null;
+              if (!item.geom && item.mode !== "head") return null;
               const isWash = item.mode === "wash";
               return (
-                <linearGradient
-                  key={`beam-grad-${item.id}`}
-                  id={`beam-${item.id}`}
-                  gradientUnits="userSpaceOnUse"
-                  x1={item.geom.grad.x1}
-                  y1={item.geom.grad.y1}
-                  x2={item.geom.grad.x2}
-                  y2={item.geom.grad.y2}
-                >
-                  <stop offset="0%" stopColor={item.color} stopOpacity={isWash ? "0.42" : "0.62"} />
-                  <stop offset="44%" stopColor={item.color} stopOpacity={isWash ? "0.15" : "0.24"} />
-                  <stop offset="80%" stopColor={item.color} stopOpacity={isWash ? "0.04" : "0.07"} />
-                  <stop offset="100%" stopColor={item.color} stopOpacity="0" />
-                </linearGradient>
+                <React.Fragment key={`beam-defs-${item.id}`}>
+                  {item.mode === "head" && (
+                    <filter id={`head-blur-${item.id}`} x="-90%" y="-90%" width="280%" height="280%">
+                      <feGaussianBlur stdDeviation={item.blur ?? 3.2} />
+                    </filter>
+                  )}
+                  {item.geom && (
+                    <linearGradient
+                      id={`beam-${item.id}`}
+                      gradientUnits="userSpaceOnUse"
+                      x1={item.geom.grad.x1}
+                      y1={item.geom.grad.y1}
+                      x2={item.geom.grad.x2}
+                      y2={item.geom.grad.y2}
+                    >
+                      <stop offset="0%" stopColor={item.color} stopOpacity={isWash ? "0.42" : "0.68"} />
+                      <stop offset="44%" stopColor={item.color} stopOpacity={isWash ? "0.15" : "0.26"} />
+                      <stop offset="80%" stopColor={item.color} stopOpacity={isWash ? "0.04" : "0.08"} />
+                      <stop offset="100%" stopColor={item.color} stopOpacity="0" />
+                    </linearGradient>
+                  )}
+                </React.Fragment>
               );
             })}
           </defs>
@@ -792,6 +824,8 @@ export default function Stage({
                   const baseR = item.spotRadius ?? item.geom?.r1 ?? 16;
                   const spotRx = Math.round(baseR * (top ? 1.08 : 1.24));
                   const spotRy = Math.round(baseR * (top ? 1.08 : 0.74));
+                  const blurFilter = item.mode === "head" ? `url(#head-blur-${item.id})` : "url(#beamBlur)";
+                  const floorSpot = item.mode === "head" ? (item.floorSpotOpacity ?? 1) : 1;
                   return (
                     <g key={item.id} opacity={item.opacity}>
                       <circle cx={item.sx} cy={item.sy} r="12" fill={`url(#spot-${item.id})`} opacity="0.65" />
@@ -800,19 +834,29 @@ export default function Stage({
                           data-beam={item.id}
                           d={item.geom.d}
                           fill={`url(#beam-${item.id})`}
-                          filter="url(#beamBlur)"
+                          filter={blurFilter}
                         />
                       ) : (
                         <ellipse
                           data-beam={item.id}
                           cx={item.sx}
                           cy={item.sy}
-                          rx={Math.round(spotRx * 1.1)}
-                          ry={Math.round(spotRy * 1.1)}
+                          rx={Math.round(spotRx * 1.15)}
+                          ry={Math.round(spotRy * 1.15)}
                           fill={`url(#spot-${item.id})`}
+                          filter={blurFilter}
                         />
                       )}
-                      <ellipse cx={item.tx} cy={item.ty} rx={spotRx} ry={spotRy} fill={`url(#spot-${item.id})`} />
+                      {floorSpot > 0 && (
+                        <ellipse
+                          cx={item.tx}
+                          cy={item.ty}
+                          rx={spotRx}
+                          ry={spotRy}
+                          fill={`url(#spot-${item.id})`}
+                          opacity={floorSpot}
+                        />
+                      )}
                     </g>
                   );
                 }
