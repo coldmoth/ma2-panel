@@ -12,7 +12,7 @@ const [url,,output]=process.argv.slice(2),results=[];
    page.setDefaultTimeout(10000);
    page.on('pageerror',e=>errors.push(e.stack));
    page.on('websocket',s=>s.on('framesent',e=>{try{frames.push(JSON.parse(e.payload));}catch{}}));
-   await page.goto(url);await page.waitForFunction(()=>connected() && state.config);
+   await page.goto(url + '/index.html');await page.waitForFunction(()=>connected() && state.config);
    await page.evaluate(()=>{window.originalConfig=JSON.parse(JSON.stringify(state.config));});
    const scene=page.locator('.tile[data-scene="smoke-scene"]');
    await scene.tap();
@@ -108,7 +108,7 @@ const [url,,output]=process.argv.slice(2),results=[];
    await page.getByRole('button',{name:'Отмена',exact:true}).tap();
 
    // Actual second client changes the config; stale revision is refused by the backend.
-   const other=await ctx.newPage();await other.goto(url);await other.waitForFunction(()=>connected()&&state.config);
+   const other=await ctx.newPage();await other.goto(url + '/index.html');await other.waitForFunction(()=>connected()&&state.config);
    const staleRevision=await page.evaluate(()=>state.config.revision);
    await other.evaluate(engine=>send({a:'scene_rename',id:'smoke-scene',label:'Другая вкладка '+engine}),engine);
    await other.waitForFunction(()=>!busy('scene_rename'));

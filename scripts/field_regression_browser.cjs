@@ -19,7 +19,7 @@ const [url,,out]=process.argv.slice(2),headers={'x-ma2-test':process.env.MA2_TES
    if(engine!=='chromium'){const before=(await control()).instance;await control('reset');
     for(let n=0;n<150;n++){await new Promise(r=>setTimeout(r,100));try{if((await control()).instance!==before)break;}catch{}}
    }
-   await page.goto(url);await page.waitForFunction(()=>connected()&&state.mock);
+   await page.goto(url + '/index.html');await page.waitForFunction(()=>connected()&&state.mock);
    await check('empty-install-import-patch-and-types',async()=>{
     const initial=await control();assert.deepEqual(initial.config.fixtures,[]);assert.deepEqual(initial.config.groups,[]);assert.deepEqual(initial.config.ma2groups||[],[]);assert(!Object.keys(initial.config.dmx_map||{}).length);
     await nav('prepare');await page.getByRole('button',{name:'Шоу',exact:true}).click();
@@ -72,18 +72,18 @@ const [url,,out]=process.argv.slice(2),headers={'x-ma2-test':process.env.MA2_TES
    });
    await check('all-tools-hidden-locally-and-persisted',async()=>{
     await page.goto(url+'/settings.html');await page.locator('[data-tool="strobe"]').uncheck();
-    await page.goto(url);await page.waitForFunction(()=>connected());await pick([1]);assert.equal(await page.locator('.c-strobe').count(),0);assert(await page.locator('.c-dim').isVisible());
+    await page.goto(url + '/index.html');await page.waitForFunction(()=>connected());await pick([1]);assert.equal(await page.locator('.c-strobe').count(),0);assert(await page.locator('.c-dim').isVisible());
     await page.goto(url+'/settings.html');for(const key of ['zoom','focus'])await page.locator(`[data-tool="${key}"]`).uncheck();
-    await page.goto(url);await page.waitForFunction(()=>connected());await pick([1]);await page.getByRole('button',{name:'Движение',exact:true}).click();
+    await page.goto(url + '/index.html');await page.waitForFunction(()=>connected());await pick([1]);await page.getByRole('button',{name:'Движение',exact:true}).click();
     assert.equal(await page.locator('.move-optics .move-slider:visible').count(),0);
     await page.goto(url+'/settings.html');
     for(const key of ['dim','color','pos','zoom','focus'])await page.locator(`[data-tool="${key}"]`).uncheck();
     await page.reload();for(const key of ['strobe','dim','color','pos','zoom','focus'])assert.equal(await page.locator(`[data-tool="${key}"]`).isChecked(),false);
-    await page.goto(url);await page.waitForFunction(()=>connected());await pick([1]);
+    await page.goto(url + '/index.html');await page.waitForFunction(()=>connected());await pick([1]);
     assert.equal(await page.getByRole('button',{name:'Движение',exact:true}).count(),0);
     for(const selector of ['.c-strobe','.c-dim','.c-color','.c-pos'])assert.equal(await page.locator(selector).count(),0);
     const s=await control();assert.equal(s.config.dmx_map['1 Profile A']?.r,2,'Confirmed RGB channel is missing');assert.equal(Object.keys(s.config.dmx_map).length,3);assert(s.config.dmx_map['1 Profile A'].has.includes('strobe'));
-    await page.goto(url+'/settings.html');await page.getByRole('button',{name:'Показать все инструменты',exact:true}).click();await page.goto(url);await page.waitForFunction(()=>connected());await pick([1]);
+    await page.goto(url+'/settings.html');await page.getByRole('button',{name:'Показать все инструменты',exact:true}).click();await page.goto(url + '/index.html');await page.waitForFunction(()=>connected());await pick([1]);
     assert(await page.locator('.c-strobe').isVisible());assert(await page.locator('.c-color').isVisible());
    });
    await check('plan-selection-scenes-and-tablet-layout',async()=>{

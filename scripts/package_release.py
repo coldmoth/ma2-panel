@@ -17,6 +17,8 @@ def main():
     parser.add_argument('--archive', type=Path, default=ROOT / 'dist/update/ma2-panel-update.zip')
     parser.add_argument("--hall-trial", action="store_true")
     args = parser.parse_args()
+    if not (ROOT / 'static/luma/index.html').is_file():
+        parser.error('Missing production LUMA frontend')
     generate(ROOT)
     files = release.build(ROOT, hall_trial=args.hall_trial)
     args.archive.parent.mkdir(parents=True, exist_ok=True)

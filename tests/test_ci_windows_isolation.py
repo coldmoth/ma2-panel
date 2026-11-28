@@ -11,10 +11,10 @@ def groups(tmp_path_factory):
 
 def test_all_regression_nodes_are_assigned_once(groups):
     assert {key: len(value) for key, value in groups.items()} == {
-        'release': 18, 'update': 35, 'browser-unit': 12, 'browser-worker': 1,
+        'release': 18, 'update': 35, 'browser-unit': 13, 'browser-worker': 1,
         'selfcheck': 6, 'rdm': 50, 'watchdog': 4}
     nodes = [node for values in groups.values() for node in values]
-    assert len(nodes) == len(set(nodes)) == 126
+    assert len(nodes) == len(set(nodes)) == 127
 
 
 @pytest.mark.parametrize('change', ['missing', 'duplicate', 'unexpected', 'renamed'])

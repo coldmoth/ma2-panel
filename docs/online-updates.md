@@ -53,6 +53,14 @@ hardware acceptance and complete field evidence bound to the exact candidate
 source and ZIPs. There is no updater-only exemption. Until those receipts exist,
 no new stable is published and the old client has no new in-app target.
 
+## Updating the published LUMA v3.4.0-beta.2
+
+On the bridge PC, close the LUMA and console tabs and open the classic settings
+at `http://127.0.0.1:8080/settings.html` (use your configured port).
+Check for updates and install from that page. After the bridge restarts,
+open the root URL for LUMA. The published beta treats open panel WebSockets as
+busy even when there is no lighting activity.
+
 ## Automated test scope
 
 `scripts/update_channels_windows.py` downloads the unchanged published v3.3.0 full

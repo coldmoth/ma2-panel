@@ -1,4 +1,5 @@
 """Tests for layout_templates backup, HALL_TRIAL updater compatibility, and StatusRelay LUMA redirects."""
+import json
 from urllib.request import urlopen
 from zipfile import ZipFile, ZipInfo
 
@@ -46,21 +47,22 @@ def test_backup_preserves_layout_templates_and_luma_hall_trial_update_rollback(t
     assert (root / 'layout_templates' / 'layout-abc.xml').read_text() == '<MA><Group name="Hall"/></MA>'
 
 
-def test_status_relay_serves_luma_path_and_redirects_by_hall_trial(tmp_path):
+def test_status_relay_resolves_landing_after_installed_payload_changes(tmp_path):
     bu.progress(tmp_path, '5' * 32, 'installing')
     relay = bu.StatusRelay(tmp_path, 0)
     try:
         relay.start()
-        # Classic installation: /luma/ serves progress page and redirects to /settings.html
-        with urlopen(f'http://127.0.0.1:{relay.port}/luma/') as resp:
-            body = resp.read().decode('utf-8')
-            assert resp.status == 200 and "location.href='/settings.html'" in body
-        # HALL_TRIAL installation: / and /luma/ redirect to / (LUMA)
-        (tmp_path / 'ma2panel').mkdir()
-        (tmp_path / 'ma2panel' / 'HALL_TRIAL').write_text('Controlled LUMA hall trial\n')
-        for path in ('/', '/luma/'):
-            with urlopen(f'http://127.0.0.1:{relay.port}{path}') as resp:
-                body = resp.read().decode('utf-8')
-                assert resp.status == 200 and "location.href='/'" in body
+        base = f'http://127.0.0.1:{relay.port}'
+        for path in ('/', '/luma/', '/settings.html'):
+            with urlopen(base + path) as resp:
+                assert 'location.href=d.landing' in resp.read().decode('utf-8')
+        with urlopen(base + '/api/update/status') as resp:
+            assert json.load(resp)['landing'] == '/settings.html'
+        frontend = tmp_path / 'static/luma/index.html'
+        frontend.parent.mkdir(parents=True)
+        frontend.write_text('<h1>LUMA stable</h1>')
+        bu.progress(tmp_path, '5' * 32, 'completed')
+        with urlopen(base + '/api/update/status') as resp:
+            assert json.load(resp)['landing'] == '/'
     finally:
         relay.stop()

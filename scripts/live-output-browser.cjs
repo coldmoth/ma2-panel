@@ -11,7 +11,7 @@ const [url,,output]=process.argv.slice(2);
    const page=await browser.newPage({viewport:{width:1024,height:768}}),errors=[],sent=[];
    page.on('pageerror',e=>errors.push(e.message));
    page.on('websocket',socket=>socket.on('framesent',frame=>sent.push(frame.payload)));
-   await page.goto(url);await page.waitForFunction(()=>connected() && state.config?.fixtures.some(f=>f.id===1));
+   await page.goto(url + '/index.html');await page.waitForFunction(()=>connected() && state.config?.fixtures.some(f=>f.id===1));
    await page.evaluate(()=>{
     // Keep the mock's empty output from replacing the explicit regression sample.
     const original=receive;

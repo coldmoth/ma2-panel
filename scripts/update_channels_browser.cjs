@@ -2,7 +2,10 @@ const {chromium} = require('./browser_smoke/node_modules/playwright');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 (async () => {
-  const [base, output, old, stable, rc, peerTrace, direct] = process.argv.slice(2);
+  const [base, output, old, stable, rc, peerTrace, mode] = process.argv.slice(2);
+  const direct = mode === 'direct';
+  const stableOnly = mode === 'stable';
+  const betaSource = stableOnly && old.startsWith('3.4.0-beta.2+');
   const deskCommands = () => JSON.parse(fs.readFileSync(peerTrace, "utf8"));
   const browser = await chromium.launch({headless:true});
   const page = await browser.newPage({viewport:{width:1024,height:900}});
@@ -16,24 +19,49 @@ const assert = require('node:assert/strict');
     }
   }
   try {
-    await page.goto(base+'/settings.html');
-    await page.getByText('Установлено: '+old, {exact:true}).waitFor();
+    const nav = name => page.locator('.main-nav').getByRole('button', {name, exact:true}).click();
+    const category = name => page.locator('.settings-nav').getByRole('button', {name, exact:true}).click();
+    if (betaSource) {
+      // This published bridge treats an idle LUMA WebSocket as a busy worker.
+      await page.goto(base + '/');
+      await nav('Settings');
+      await category('Connection and system');
+      await page.getByText('Installed: ' + old, {exact:true}).waitFor();
+      const idle = await (await page.request.get(base + '/api/update/idle')).json();
+      assert.equal(idle.idle, false);
+    }
+    await page.goto(base + '/settings.html');
+    await page.getByText('Установлено: ' + old, {exact:true}).waitFor();
     async function waitVersion(version) {
       const deadline=Date.now()+55000, history=[];
       while (true) {
         try {
           const d=await(await page.request.get(base+'/api/update/status', {timeout:1500})).json();
           history.push(d);
-          if(d.current===version && d.phase==='completed') break;
+          if(d.current===version && d.phase==='completed' && (!stableOnly || d.landing === '/')) {
+            break;
+          }
           if(d.phase==='failed'||d.phase==='rolled_back') throw Error(JSON.stringify(d));
         } catch(error) {if(String(error).includes('phase')) throw error;}
         if(Date.now()>deadline) {fs.writeFileSync(output+'/status-history.json',JSON.stringify(history,null,2));throw Error('Version timeout '+version);}
         await new Promise(r=>setTimeout(r,250));
       }
-      await page.goto(base+'/settings.html');
-      await page.getByText('Установлено: '+version, {exact:true}).waitFor();
+      if (!stableOnly) {
+        await page.goto(base+'/settings.html');
+        await page.getByText('Установлено: '+version, {exact:true}).waitFor();
+      }
     }
-    if (direct) {
+    let beforeLuma;
+    if (stableOnly) {
+      assert.equal(await page.locator('#test-updates').isChecked(), betaSource);
+      await page.locator('#update-check').click();
+      await page.locator('#update-start:not([disabled])').waitFor();
+      assert.ok((await page.locator('#update-version').textContent()).includes('v'+stable.split('+')[0]));
+      await waitIdle();
+      beforeLuma = deskCommands();
+      await page.locator('#update-start').click();
+      await waitVersion(stable);
+    } else if (direct) {
       await page.setViewportSize({width:1440,height:900});
       await page.goto(base + '/');
       await page.locator('.sidebar-version').getByText(old.split('+')[0], {exact:true}).waitFor();
@@ -46,26 +74,28 @@ const assert = require('node:assert/strict');
       await page.locator('#update-start').click();
       await waitVersion(stable);
     }
-    await page.locator('#update-check').click();
-    await page.getByText('Новых обновлений в выбранном канале нет.', {exact:true}).waitFor();
-    assert.equal(await page.locator('#update-start').isEnabled(), false);
-    const channel=page.locator('#test-updates');
-    assert.equal(await channel.isChecked(), false);
-    const writes=[]; page.on('request', r=>{if(r.method()==='POST') writes.push(r.url());});
-    await channel.check();
-    await page.getByText('Настройка сохранена. Нажмите «Проверить обновления».', {exact:true}).waitFor();
-    assert.equal(writes.filter(u=>u.endsWith('/api/update/start')||u.endsWith('/api/update/check')).length,0);
-    await page.locator('#update-check').click();
-    await page.locator('#update-start:not([disabled])').waitFor();
-    assert.match(await page.locator('#update-version').textContent(), /-rc\.|-beta\./);
-    await page.screenshot({path:output+'/channel-before-rc.png', fullPage:true});
-    await waitIdle();
-    const beforeLuma = peerTrace ? deskCommands() : null;
-    await page.locator('#update-start').click();
-    await waitVersion(rc);
-    await channel.waitFor();
-    await page.waitForFunction(()=>document.querySelector('#test-updates').checked);
-    await page.screenshot({path:output+'/channel-after-restart.png', fullPage:true});
+    if (!stableOnly) {
+      await page.locator('#update-check').click();
+      await page.getByText('Новых обновлений в выбранном канале нет.', {exact:true}).waitFor();
+      assert.equal(await page.locator('#update-start').isEnabled(), false);
+      const channel=page.locator('#test-updates');
+      assert.equal(await channel.isChecked(), false);
+      const writes=[]; page.on('request', r=>{if(r.method()==='POST') writes.push(r.url());});
+      await channel.check();
+      await page.getByText('Настройка сохранена. Нажмите «Проверить обновления».', {exact:true}).waitFor();
+      assert.equal(writes.filter(u=>u.endsWith('/api/update/start')||u.endsWith('/api/update/check')).length,0);
+      await page.locator('#update-check').click();
+      await page.locator('#update-start:not([disabled])').waitFor();
+      assert.match(await page.locator('#update-version').textContent(), /-rc\.|-beta\./);
+      await page.screenshot({path:output+'/channel-before-rc.png', fullPage:true});
+      await waitIdle();
+      beforeLuma = peerTrace ? deskCommands() : null;
+      await page.locator('#update-start').click();
+      await waitVersion(rc);
+      await channel.waitFor();
+      await page.waitForFunction(()=>document.querySelector('#test-updates').checked);
+      await page.screenshot({path:output+'/channel-after-restart.png', fullPage:true});
+    }
     if (peerTrace) {
       const assets = [], errors = [], sent = [], statuses = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -81,16 +111,26 @@ const assert = require('node:assert/strict');
       });
       await page.setViewportSize({width: 1440, height: 900});
       await page.goto(base + '/');
-      await page.locator('.sidebar-version').getByText(rc.split('+')[0], { exact: true }).waitFor();
+      assert.equal(await page.title(), 'LUMA · ma2-panel');
+      if (stableOnly) {
+        const [root, alias] = await Promise.all([page.request.get(base + '/'), page.request.get(base + '/luma/')]);
+        assert(root.ok() && alias.ok());
+        assert.equal(await root.text(), await alias.text());
+      }
       const connect = page.getByRole('button', { name: 'Connect to MA2', exact: true });
       await connect.waitFor();
       assert.equal(statuses.at(-1)?.mock, false);
-      assert.equal(statuses.at(-1)?.hall_trial, true);
+      assert.equal(statuses.at(-1)?.hall_trial, !stableOnly);
+      if (stableOnly) {
+        assert.equal(statuses.at(-1)?.live_luma, true);
+        const idle = await (await page.request.get(base + '/api/update/idle')).json();
+        assert.equal(idle.idle, true, 'A passive LUMA WebSocket must allow update admission');
+      }
       assert.deepEqual(sent, []);
       assert.deepEqual(deskCommands(), beforeLuma, 'LUMA startup must send no Telnet commands');
       assert(assets.some(path => /^\/luma\/assets\/index-[\w-]+\.js$/.test(path)));
       assert(assets.some(path => /^\/luma\/assets\/index-[\w-]+\.css$/.test(path)));
-      if (direct) {
+      if (direct || stableOnly) {
         await page.goto(base + '/luma/?setup=1');
         assert.equal(await page.title(), 'LUMA · ma2-panel');
         const wizard = page.getByRole('dialog');
@@ -105,9 +145,10 @@ const assert = require('node:assert/strict');
         await connect.click();
       }
       assert.deepEqual(sent.filter(({a}) => a === 'link_connect').map(({a}) => a), ['link_connect']);
-      await page.getByText('MA2 connected', { exact: true }).waitFor();
+      await page.getByTitle('MA2 connected', { exact: true }).waitFor();
       assert.equal(statuses.at(-1)?.login?.USER, 'luma-ci');
       await page.locator('[data-fixture="1"]').click();
+      await page.getByRole('radio', {name: 'Control', exact: true}).click();
       const dimmer = page.getByRole('region', {name: 'Dimmer', exact: true});
       const slider = dimmer.getByRole('slider', {name: 'Dimmer', exact: true});
       await slider.waitFor();
@@ -124,17 +165,15 @@ const assert = require('node:assert/strict');
       }
       assert.deepEqual(intensityCommands(), ['At 50'], 'One explicit dimmer command must reach the isolated external peer');
       assert.deepEqual(sent.filter(({a}) => a === 'dim').map(({v}) => v), [50]);
+      await nav('Settings');
       const classic = page.getByRole('link', {name: 'Classic panel', exact: true});
       assert.equal(await classic.getAttribute('href'), '/index.html');
-      if (direct) {
-        const nav = name => page.locator('.main-nav').getByRole('button', {name, exact:true}).click();
-        const category = name => page.locator('.settings-nav').getByRole('button', {name, exact:true}).click();
-        await nav('Settings');
+      if (direct || stableOnly) {
         await category('Connection and system');
         await page.getByRole('heading', {name:'Program update', exact:true}).waitFor();
         const testChannel = page.getByRole('switch', {name:'Receive test updates'});
         await testChannel.waitFor();
-        assert.equal(await testChannel.isChecked(), true);
+        assert.equal(await testChannel.isChecked(), betaSource || !stableOnly);
         assert.equal(await page.getByRole('textbox', {name:'Allowed fixtures', exact:true}).inputValue(), '1');
         const check = page.waitForResponse(response => response.url().endsWith('/api/update/check') && response.ok());
         await page.getByRole('button', {name:'Check for updates', exact:true}).click();
@@ -158,6 +197,7 @@ const assert = require('node:assert/strict');
       assert.deepEqual(errors, []);
       await page.screenshot({path: output + '/luma-delivered.png', fullPage:true});
     }
-    fs.writeFileSync(output+'/browser.json', JSON.stringify({old,stable,rc,buttons:'passed',stableExcludesRC:true,preferencePersists:true},null,2));
+    fs.writeFileSync(output+'/browser.json', JSON.stringify({old,stable,rc,buttons:'passed',
+      stableExcludesRC: !stableOnly, testUpdates: betaSource || !stableOnly, preferencePersists: true},null,2));
   } catch(error) {await page.screenshot({path:output+'/failure.png',fullPage:true});fs.writeFileSync(output+'/failure.txt',await page.locator('body').innerText());throw error;} finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

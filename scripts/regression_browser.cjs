@@ -46,7 +46,7 @@ const headers={'x-ma2-test':process.env.MA2_TEST_TOKEN};
     for(let n=0;n<150;n++){await new Promise(r=>setTimeout(r,100));try{if((await control()).instance!==previous){fresh=true;break;}}catch{}}
     assert(fresh,'fresh fixture profile did not start for the second engine');
    }
-   await page.goto(url);await page.waitForFunction(()=>connected()&&state.mock);
+   await page.goto(url + '/index.html');await page.waitForFunction(()=>connected()&&state.mock);
    if(profile==='synthetic')await page.waitForFunction(()=>Object.keys(state.config.dmx_map||{}).length===3&&Object.values(state.config.dmx_map).every(p=>!p.stale));
    if(profile==='clean'){
     await check('first-run-empty',async()=>{const s=await control();assert.deepEqual(s.config.fixtures,[]);assert.deepEqual(s.config.groups,[]);assert.deepEqual(s.config.scenes,[]);assert.equal(s.safety_mode,'test','fresh install must retain safe template permissions');});

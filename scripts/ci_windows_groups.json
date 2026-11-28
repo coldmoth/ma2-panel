@@ -14,8 +14,8 @@
   "browser-unit": {
     "per_test_timeout_seconds": 30,
     "group_timeout_seconds": 180,
-    "count": 12,
-    "sha256": "a983e9d31b64db889b24ec404cb2b572667e20e66927687048a08a4bf8b36b41"
+    "count": 13,
+    "sha256": "1993fd98fdbbef9e32bd9eced29791cb07e97f15db5aad59114df70783302779"
   },
   "browser-worker": {
     "per_test_timeout_seconds": 90,

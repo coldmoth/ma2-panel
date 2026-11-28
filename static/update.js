@@ -20,6 +20,10 @@
     return data;
   }
   function show(data) {
+    if (busy && data.phase === 'completed' && data.landing === '/') {
+      location.assign('/');
+      return;
+    }
     busy = !terminal(data.phase || 'idle');
     if (data.current) el('update-version').textContent = 'Установлено: ' + data.current;
     message.textContent = (stages[data.phase] || stages.idle) + (data.error ? ' ' + data.error : '');

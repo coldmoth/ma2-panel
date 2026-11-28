@@ -84,7 +84,8 @@ MISSING = object()
 
 
 def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = None, password: str = "",
-               settings_path: str | Path | None = None, capture: bool = False) -> FastAPI:
+               settings_path: str | Path | None = None, capture: bool = False, *, live_luma: bool = False) -> FastAPI:
+    live_luma = (live_luma or HALL_TRIAL) and not mock
     settings_path = Path(settings_path) if settings_path is not None else Path(config_path).parent / "settings.json"
     if Path(config_path).exists():
         archive = legacy_archive_path(config_path, cfg)
@@ -150,8 +151,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                               rdm_extra=rdm_search.RDM_GLOBAL)
 
     def guard(line):
-        if HALL_TRIAL and re.match(r"Copy\s+Cue\b.*\s/Overwrite\b", line, re.I):
-            return "перезапись Cue отключена в тестовой сборке LUMA"
+        if live_luma and re.match(r"Copy\s+Cue\b.*\s/Overwrite\b", line, re.I):
+            return "перезапись Cue отключена в LUMA"
         return normal_guard(line)
     try:
         empty_re = re.compile(ma2.get("exec_empty_regex", r"(?i)no objects? found|nothing found"))
@@ -249,7 +250,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             highlight.update(state="stuck", reason=str(e), restore_invalid=True, release_token=uuid.uuid4().hex)
 
     def status_msg():
-        return {"status": {"readiness": readiness_status(), "plan_selection": plan_selection_status(), "show_file_active": bool(state.get("show_file_active")), "show_file": state.get("show_file"), "operations": [{"request_id": op["id"], "a": op["a"], "stage": op.get("stage", "running")} for op in active_operations.values()], "recovering": bool(state.get("recovering")), "recovery_error": state.get("recovery_error"), "ma2_read": catalogue_meta(), "read_freshness": dict(state["read_freshness"]), "show_load": state["show_load"], "highlight": highlight_status(), "show": state["show"], "features": features, "no_attr": state["no_attr"], "ma2": link.state, "login": {k: link.vars.get(k) for k in ("USER", "USERRIGHTS", "USERPROFILE", "VERSION")} if link.ready else None, "mock": mock, "hall_trial": HALL_TRIAL, "halted": link.halted, "last": link.last, "manual": link.manual,
+        return {"status": {"readiness": readiness_status(), "plan_selection": plan_selection_status(), "show_file_active": bool(state.get("show_file_active")), "show_file": state.get("show_file"), "operations": [{"request_id": op["id"], "a": op["a"], "stage": op.get("stage", "running")} for op in active_operations.values()], "recovering": bool(state.get("recovering")), "recovery_error": state.get("recovery_error"), "ma2_read": catalogue_meta(), "read_freshness": dict(state["read_freshness"]), "show_load": state["show_load"], "highlight": highlight_status(), "show": state["show"], "features": features, "no_attr": state["no_attr"], "ma2": link.state, "login": {k: link.vars.get(k) for k in ("USER", "USERRIGHTS", "USERPROFILE", "VERSION")} if link.ready else None, "mock": mock, "hall_trial": HALL_TRIAL, "live_luma": live_luma, "halted": link.halted, "last": link.last, "manual": link.manual,
                            "rdm_search": rdm.snapshot(), "blackout": dict(blackout.state), "blackout_epoch": state["blackout_epoch"],
                            "safety": {"mode": mode, "fixtures": sorted(allowed_fixtures), "scenes": sorted(allowed_scenes),
                                       "store": sorted(store_execs), "master": safety["allow_master"] or mode == "full",
@@ -3043,8 +3044,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             log.warning("передача возобновлена (%s)", ws.client.host if ws.client else "?")
             await broadcast(status_msg())
             return {"ok": True, "a": a}
-        if HALL_TRIAL and a == "scene_create" and action.get("replace") is True:
-            return refusal(a, reason("scene_overwrite_disabled", "перезапись Cue отключена в тестовой сборке LUMA"))
+        if live_luma and a == "scene_create" and action.get("replace") is True:
+            return refusal(a, reason("scene_overwrite_disabled", "перезапись Cue отключена в LUMA"))
         if a in ("link_drop", "link_connect"):  # only this bridge's own Telnet session: the console is not touched
             throttle.clear()
             link.disconnect() if a == "link_drop" else link.connect()
@@ -3638,7 +3639,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                    re.compile(ma2["prompt_regex"].encode()) if ma2.get("prompt_regex") else PROMPT,
                    re.compile(ma2["login_ok_regex"]) if ma2.get("login_ok_regex") else LOGIN_OK,
                    float(ma2.get("timeout", 2)), on_result, on_phase=lambda: spawn_broadcast(status_msg()),
-                   manual_only=HALL_TRIAL)
+                   manual_only=live_luma)
 
     # RDM discovery (spec, «Поиск RDM»): one coordinator owns the exact global On/Off lines and the state read.
     # Journal next to config: survives reload/restart, so an unconfirmed Off stays visible to every client.
@@ -3753,7 +3754,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     def update_busy():
         return (updating() or action_lock.locked() or link._lock.locked()
                 or app.state.active_actions or app.state.active_http or active_operations or rdm.active or throttle._pending or throttle.fades
-                or any(not task.done() for task in bg) or state['loading'] or state.get('background_type_read')
+                or any(not task.done() and not queue.empty() for task, queue in ws_workers.items())
+                or any(not task.done() and task not in ws_workers for task in bg)
+                or state['loading'] or state.get('background_type_read')
                 or highlight['state'] != 'idle' or time.monotonic() - app.state.last_action < 10
                 or time.monotonic() - getattr(app.state, 'last_send', -1e9) < 10)
 
@@ -4092,7 +4095,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             update_health, lambda: getattr(app.state, 'update_launch', None), update_busy,
                             settings_path=settings_path)
     app.state.simple_app = simple_app
-    if HALL_TRIAL:
+    if (HERE / "static/luma/index.html").is_file():
         @app.get("/")
         @app.get("/luma/")
         async def luma_home():
@@ -4187,7 +4190,7 @@ async def open_start_page(server, port, opener=None):
             return
         await asyncio.sleep(0.1)
     try:
-        path = '/' if HALL_TRIAL else '/setup.html'
+        path = '/' if (HERE / 'static/luma/index.html').is_file() else '/setup.html'
         await asyncio.to_thread(opener or webbrowser.open, f'http://127.0.0.1:{port}{path}')
     except Exception:
         log.warning('Не удалось открыть браузер. Откройте http://127.0.0.1:%s/setup.html', port)
@@ -4258,7 +4261,9 @@ def main() -> None:
              safety["allowed_scenes"], bind, port, settings.get("ma2", cfg.get("ma2", {})).get("host"),
              settings.get("ma2", cfg.get("ma2", {})).get("port"), " (ИМИТАЦИЯ)" if args.mock else "")
     backup_config(args.config)
-    app = create_app(cfg, args.mock, args.config, settings, password, settings_path=args.settings, capture=not args.mock and not HALL_TRIAL)
+    live_luma = not args.mock and (HERE / 'static/luma/index.html').is_file()
+    app = create_app(cfg, args.mock, args.config, settings, password, settings_path=args.settings,
+                     capture=not args.mock and not live_luma, live_luma=live_luma)
     server = uvicorn.Server(uvicorn.Config(app, host=bind, port=port, log_level="info"))
     app.state.server = server
     app.state.update_launch = {'args': [a for a in sys.argv[1:] if a != '--open-browser'], 'ports': [port] + ([simple_port] if simple_port is not None else [])}

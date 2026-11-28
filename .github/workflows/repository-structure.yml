@@ -37,6 +37,19 @@ jobs:
       - run: uv sync --locked
       - name: Packaging and source entry-point regression tests
         run: uv run --no-sync pytest -q -p no:cacheprovider tests/test_release.py tests/test_release_delivery.py tests/test_windows_bundle.py tests/test_repository_structure.py tests/test_onboarding.py
+      - name: Rebuild and verify the tracked production LUMA frontend
+        run: |
+          npm ci --prefix luma-lab
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test --prefix luma-lab
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:LUMA_HALL_VERSION = (Get-Content ma2panel/VERSION -Raw).Trim()
+          npm run build --prefix luma-lab -- --outDir ../static/luma --emptyOutDir
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code -- static/luma
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $untracked = git ls-files --others -- static/luma
+          if ($untracked) { throw "Uncommitted LUMA assets: $untracked" }
       - name: Build all three Windows x64 ZIPs twice from this commit
         run: uv run --no-sync python -m scripts.build_windows --verify-reproducible
       - name: Extracted ZIP, embedded Python, BAT, legacy USB migration, rollback and user data
@@ -46,6 +59,11 @@ jobs:
       - name: Start BAT, first-run wizard, HTTP and WebSocket (isolated mock only)
         timeout-minutes: 3
         run: uv run --no-sync python scripts/ci_smoke.py --bundle dist/ma2-panel-win/ma2-panel/program --launcher --wizard-browser --log test-results/windows-mock.log
+      - name: Stable upgrade and rollback from the two published installations
+        run: |
+          uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.3.2 --output test-results/luma-from-classic
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.4.0-beta.2 --output test-results/luma-from-beta
       - name: Assemble and verify the complete release asset set
         shell: pwsh
         run: |

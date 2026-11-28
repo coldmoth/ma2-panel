@@ -149,8 +149,8 @@ export default function App() {
   }, [show]);
 
   const protectPlan = page === "layout" || !!groupEditor;
-  const hallTrial = state.status?.hall_trial === true;
-  const canProtect = state.connected && (state.status?.mock === true || hallTrial) && !!config;
+  const liveLuma = state.status?.live_luma === true || state.status?.hall_trial === true;
+  const canProtect = state.connected && (state.status?.mock === true || liveLuma) && !!config;
 
   useEffect(() => {
     if (!protectPlan) {
@@ -401,7 +401,7 @@ export default function App() {
   return (
     <div
       ref={inspectorSize.shell}
-      className={`shell ${hallTrial ? "hall-trial" : ""}`}
+      className="shell"
     >
       {/* Unified Studio Top Bar (56px, full-width, centered navigation on >= 960px) */}
       <header className="global-bar">
@@ -428,7 +428,7 @@ export default function App() {
           ) : (
             <span
               className="status-led online global-live-dot"
-              title={t(hallTrial ? "shell.liveReady" : "shell.selectionReady")}
+              title={t(liveLuma ? "shell.liveReady" : "shell.selectionReady")}
             />
           )}
           <span
@@ -437,7 +437,7 @@ export default function App() {
           >
             {headerShowText}
           </span>
-          {hallTrial && state.status?.manual && (
+          {liveLuma && state.status?.manual && (
             <Action onClick={() => action({ a: "link_connect" })}>{t("shell.connectMa2")}</Action>
           )}
         </div>
@@ -616,7 +616,7 @@ export default function App() {
               {!state.error && planDecision && !bridge.blockReason("show_identify") && (
                 <button onClick={() => action({ a: "show_identify" })}>{t("common.checkAgain")}</button>
               )}
-              {(state.status?.mock === true || hallTrial || state.error) && (
+              {(state.status?.mock === true || liveLuma || state.error) && (
                 <button
                   onClick={() =>
                     openSettings((planDecision || planIssue) && !state.error ? "preparation" : "diagnostics")

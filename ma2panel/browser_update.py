@@ -223,6 +223,14 @@ def status(root):
         return {'phase': 'failed', 'error': 'Повреждён журнал обновления; требуется проверка на ПК'}
 
 
+def landing_path(root):
+    return '/' if (Path(root) / 'static/luma/index.html').is_file() else '/settings.html'
+
+
+def status_response(root):
+    return {'ok': True, 'current': update.version(root), **status(root), 'landing': landing_path(root)}
+
+
 def progress(root, ident, phase, **fields):
     before = status(root)
     if before.get('id') != ident:
@@ -360,19 +368,18 @@ class StatusRelay:
                     return
                 req_path = urllib.parse.urlsplit(self.path).path
                 if req_path == '/api/update/status':
-                    data = status(relay.root)
-                    body = json.dumps({'ok': True, 'current': update.version(relay.root), **data}).encode()
+                    data = status_response(relay.root)
+                    body = json.dumps(data).encode()
                     mime = 'application/json'
                     if data['phase'] in TERMINAL:
                         relay.delivered.set()
                 elif req_path in ('/', '/settings.html', '/luma', '/luma/'):
-                    dest = '/' if (relay.root / 'ma2panel' / 'HALL_TRIAL').is_file() else '/settings.html'
                     body = ("<!doctype html><html lang='ru'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
                             "<title>Обновление MA2</title><body style='background:#111;color:#eee;font:20px system-ui;padding:24px'>"
                             "<h1>Обновление программы</h1><p id='s' role='status'>Ожидаем результат…</p>"
                             "<p>При ошибке запуска подробности сохранены в .updates/startup.log на ПК моста.</p>"
                             "<script>async function poll(){try{let d=await(await fetch('/api/update/status')).json();"
-                            f"document.getElementById('s').textContent=(d.error||d.phase);if(d.phase==='completed'||d.phase==='rolled_back')location.href='{dest}';"
+                            "document.getElementById('s').textContent=(d.error||d.phase);if(d.phase==='completed'||d.phase==='rolled_back')location.href=d.landing==='/'?'/':'/settings.html';"
                             "}catch(e){}setTimeout(poll,1500)}poll()</script></body></html>").encode()
                     mime = 'text/html; charset=utf-8'
                 else:
@@ -711,7 +718,7 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
     def update_status(request: Request):
         if not local(request):
             return denied()
-        return {'ok': True, 'current': update.version(root), **status(root)}
+        return status_response(root)
 
     @app.post('/api/update/check')
     async def check_update(request: Request):

@@ -1,3 +1,10 @@
+# 3.4.0
+
+- Улучшена совместимость с grandMA2 onPC 3.9.63.11, включая FixtureType XML, чтение Executor, SpecialMaster и управление яркостью и цветом без DMX-карты.
+- LUMA открывается по умолчанию. Сцена занимает всю рабочую область, а управление приборами и сценами доступно в доке на планшете и ПК.
+- В редакторе плана можно выбрать иконки приборов. LED-бары получили направленный свет, а визуализация голов учитывает наклон и Zoom.
+- Обновлятор восстанавливается после устаревшей блокировки. Улучшена выгрузка диагностики.
+
 # 3.4.0-beta.2 — LUMA hall trial
 
 - Improve compatibility with grandMA2 onPC 3.9.60 for empty shows, FixtureType exports, Executor enumeration, Grand Master and Telnet readback.

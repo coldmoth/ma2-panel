@@ -13,7 +13,7 @@ const results=[];
    page.setDefaultTimeout(12000);
    page.on('pageerror',e=>errors.push(e.message));
    page.on('websocket',s=>s.on('framesent',e=>{try{frames.push(JSON.parse(e.payload));}catch{}}));
-   await page.goto(url);await page.waitForFunction(()=>connected() && state.config?.fixtures.some(f=>f.id===1));
+   await page.goto(url + '/index.html');await page.waitForFunction(()=>connected() && state.config?.fixtures.some(f=>f.id===1));
    await page.evaluate(()=>{
     const config=JSON.parse(JSON.stringify(state.config));
     config.fixtures=Array.from({length:24},(_,i)=>({id:i+1,label:'Сценический прибор '+(i+1),type:'PAR',x:(i%8)/7,y:Math.floor(i/8)/2}));

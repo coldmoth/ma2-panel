@@ -70,7 +70,7 @@ export class BridgeClient {
       return issue(bridgePhase);
     if (!status)
       return issue("connecting");
-    if (status.mock !== true && status.hall_trial !== true)
+    if (status.mock !== true && status.live_luma !== true && status.hall_trial !== true)
       return issue("mock_only");
     const categories = status.readiness?.actions;
     const category = Object.keys(categories || {}).find((key) => Object.hasOwn(categories[key], action));

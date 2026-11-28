@@ -86,8 +86,8 @@ def payload(root, *, hall_trial=False):
             if source.is_symlink():
                 raise ValueError('symlink')
             if (source.name == '__pycache__' or source.suffix == '.pyc'
-                    or hall_trial and source.relative_to(root).as_posix() in trial_exclusions
-                    or not hall_trial and source == root / 'static/luma'):
+                    or source == root / 'ma2panel/HALL_TRIAL'
+                    or hall_trial and source.relative_to(root).as_posix() in trial_exclusions):
                 continue
             if source.is_dir():
                 walk(source)

@@ -7,7 +7,7 @@ def test_master_is_shared_sent_value(bridge_cfg):
         ws.send_json({"a": "master", "v": 99})
         msg = until(ws, lambda m: "shown" in m)
         assert msg.get("master") == 99
-        assert "Master 2.1 At 99" in mock.received
+        assert "SpecialMaster 2.1 At 99" in mock.received
         ws.send_json({"a": "link_drop"})
         assert until(ws, lambda m: "master" in m)["master"] is None
 

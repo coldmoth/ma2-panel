@@ -262,6 +262,10 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
       if (!mountedRef.current) return;
       const nextPhase = UPDATE_KNOWN_PHASES.has(data.phase) ? data.phase : "idle";
       const isBusy = !UPDATE_TERMINAL_PHASES.has(nextPhase);
+      if (busyRef.current && nextPhase === "completed" && data.landing === "/") {
+        window.location.assign("/");
+        return;
+      }
       busyRef.current = isBusy;
       setPhase(nextPhase);
       if (data.current) setCurrentVersion(data.current);
@@ -1998,9 +2002,9 @@ export default function Settings({
   const [settingsData, setSettingsData] = useState(null);
   const [settingsError, setSettingsError] = useState("");
   const [bridgeVersion, setBridgeVersion] = useState("");
-  const { mock, hall_trial: hallTrial } = state.status || {};
+  const { mock, live_luma: liveLuma, hall_trial: hallTrial } = state.status || {};
   const [lastMode, setLastMode] = useState(null);
-  const mode = state.status ? (mock ? "mock" : hallTrial ? "hall" : "legacy") : lastMode;
+  const mode = state.status ? (mock ? "mock" : (liveLuma || hallTrial) ? "hall" : "legacy") : lastMode;
   // Keep the restart and update status polling mounted while the socket reconnects.
   useEffect(() => {
     if (mode !== null) setLastMode(mode);
@@ -2161,7 +2165,7 @@ export default function Settings({
             <div className="settings-status">
               <span className="status-led" />
               <div className="settings-status-copy">
-                <b>{t(mode === "mock" ? "settings.isolatedLab" : "shell.hallTrial")}</b>
+                <b>{mode === "mock" ? t("settings.isolatedLab") : "grandMA2"}</b>
                 <p>LUMA · ma2-panel v{bridgeVersion || __LUMA_HALL_VERSION__ || "3.4.0"}</p>
               </div>
               <div className="settings-status-right">

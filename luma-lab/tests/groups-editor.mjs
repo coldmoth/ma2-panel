@@ -28,13 +28,18 @@ function record(s){results.push(s);console.log('PASS',s);}
 try {
  await page.addInitScript(() => localStorage.setItem("luma.language.v1", "ru"));
  await page.goto(url);await page.locator('[data-fixture="1"]').waitFor();await settled();
- await page.waitForFunction(async () => {
+ const typeDiscoveryComplete = () => page.evaluate(async () => {
   const {bridge} = await import('/src/client.mjs');
   const config = bridge.state.config;
   if (!bridge.state.status?.mock || !config?.fixtures.length) return false;
   const {export: {type_reads: reads}} = await (await fetch("/api/diag")).json();
   return config.fixtures.every(({type}) => reads[type.split(" ")[0]]?.spec && config.dmx_map?.[type]?.has);
  });
+ const discoveryDeadline = Date.now() + 20000;
+ while (!(await typeDiscoveryComplete())) {
+  if (Date.now() >= discoveryDeadline) throw new Error('Mock FixtureType discovery did not complete');
+  await page.waitForTimeout(250);
+ }
  const original=(await state()).config.fixtures, originalHall=(await state()).config.hall;
  await page.getByRole('button',{name:'Приборы',exact:true}).click();
  const before=groupActions().length;

@@ -10,10 +10,6 @@ on:
         description: 'Optional NEW test tag for a draft prerelease (empty = tests only)'
         type: string
         default: ''
-      luma_hall_trial:
-        description: 'Build the supervised LUMA Windows delivery after the standard Windows checks'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -212,29 +208,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci --prefix scripts/browser_smoke --ignore-scripts
       - run: node scripts/browser_smoke/node_modules/playwright/cli.js install chromium webkit
-      - name: Build delivered Windows x64 and USB bundles
-        run: uv run --no-sync python -m scripts.build_windows --verify-reproducible
-      - name: Untouched ZIP first run (no seeded config)
-        run: uv run --no-sync python scripts/first_run_zip.py
-      - name: Real supported release upgrade, rollback and interrupted recovery
-        run: uv run --no-sync python scripts/release_lifecycle.py --runtime dist/ma2-panel-win/ma2-panel/program
-      - name: Published v3.3.2 upgrade, user-data preservation, rollback and recovery
-        run: uv run --no-sync python scripts/release_lifecycle.py --previous dist/cache/previous-3.3.2.zip --previous-version 3.3.2 --previous-sha256 b9c11a56b6b9724e85511ad4ad19b0a131deaa8acb1b71dbdaac5aa16890f05f --runtime dist/ma2-panel-win/ma2-panel/program --output test-results/release-lifecycle-3.3.2
-      - name: Published v3.3.0 existing buttons and opt-in RC (fixture GitHub)
-        run: uv run --no-sync python scripts/update_channels_windows.py
-      - name: Delivered embedded Python, BAT and update rollback
-        run: uv run --no-sync python scripts/windows_delivered.py
-      - name: HTTP and WebSocket from delivered runtime (mock only)
-        timeout-minutes: 2
-        run: uv run --no-sync python scripts/ci_smoke.py --bundle dist/ma2-panel-win/ma2-panel/program --launcher --wizard-browser --log test-results/windows-mock.log
-      - name: Actual start-mock.bat with embedded Python, HTTP and WebSocket
-        timeout-minutes: 2
-        run: uv run --no-sync python scripts/ci_smoke.py --bundle dist/ma2-panel-win/ma2-panel/program --mock-launcher --log test-results/windows-start-mock.log
-      - name: Real user scenarios from the delivered Windows runtime
-        timeout-minutes: 6
-        run: uv run --no-sync python scripts/run_quality_browser.py --bundle dist/ma2-panel-win/ma2-panel/program --output test-results/delivered-browser
-      - name: Build and verify the delivered LUMA beta ZIP
-        if: inputs.luma_hall_trial
+      - name: Rebuild and verify the tracked production LUMA frontend
         run: |
           npm ci --prefix luma-lab
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -247,15 +221,31 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $untracked = git ls-files --others -- static/luma
           if ($untracked) { throw "Uncommitted LUMA assets: $untracked" }
-          uv run --no-sync python -m scripts.build_windows --hall-trial --verify-reproducible
-      - name: Verify the exact LUMA ZIP first run and opt-in upgrade with an external peer
-        if: inputs.luma_hall_trial
-        run: |
-          uv run --no-sync python scripts/first_run_zip.py --output test-results/luma-first-run
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          uv run --no-sync python scripts/update_channels_windows.py --output test-results/luma-update-channels
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          uv run --no-sync python scripts/update_channels_windows.py --from-beta1 --output test-results/luma-update-from-beta1
+      - name: Build delivered Windows x64 and USB bundles
+        run: uv run --no-sync python -m scripts.build_windows --verify-reproducible
+      - name: Untouched ZIP first run (no seeded config)
+        run: uv run --no-sync python scripts/first_run_zip.py
+      - name: Real supported release upgrade, rollback and interrupted recovery
+        run: uv run --no-sync python scripts/release_lifecycle.py --runtime dist/ma2-panel-win/ma2-panel/program
+      - name: Published v3.3.2 upgrade, user-data preservation, rollback and recovery
+        run: uv run --no-sync python scripts/release_lifecycle.py --previous dist/cache/previous-3.3.2.zip --previous-version 3.3.2 --previous-sha256 b9c11a56b6b9724e85511ad4ad19b0a131deaa8acb1b71dbdaac5aa16890f05f --runtime dist/ma2-panel-win/ma2-panel/program --output test-results/release-lifecycle-3.3.2
+      - name: Published v3.3.0 existing buttons and opt-in RC (fixture GitHub)
+        run: uv run --no-sync python scripts/update_channels_windows.py
+      - name: Browser stable update and rollback from published v3.3.2
+        run: uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.3.2 --output test-results/luma-from-classic
+      - name: Browser stable update and rollback from published v3.4.0-beta.2
+        run: uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.4.0-beta.2 --output test-results/luma-from-beta
+      - name: Delivered embedded Python, BAT and update rollback
+        run: uv run --no-sync python scripts/windows_delivered.py
+      - name: HTTP and WebSocket from delivered runtime (mock only)
+        timeout-minutes: 2
+        run: uv run --no-sync python scripts/ci_smoke.py --bundle dist/ma2-panel-win/ma2-panel/program --launcher --wizard-browser --log test-results/windows-mock.log
+      - name: Actual start-mock.bat with embedded Python, HTTP and WebSocket
+        timeout-minutes: 2
+        run: uv run --no-sync python scripts/ci_smoke.py --bundle dist/ma2-panel-win/ma2-panel/program --mock-launcher --log test-results/windows-start-mock.log
+      - name: Real user scenarios from the delivered Windows runtime
+        timeout-minutes: 6
+        run: uv run --no-sync python scripts/run_quality_browser.py --bundle dist/ma2-panel-win/ma2-panel/program --output test-results/delivered-browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-release-candidate

@@ -4,7 +4,7 @@ const [url,,out]=process.argv.slice(2);
 (async()=>{for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
  const browser=await engine.launch({headless:true});try{
  const page=await browser.newPage({viewport:{width:1024,height:768}});
- const open=async()=>{await page.goto(url);await page.waitForFunction(()=>typeof connected==='function'&&connected());await page.evaluate(()=>{selectFixtures([1]);lightUI.controlTab='movement';go('light');});await page.locator('.move-settings').evaluate(el=>el.open=true);};
+ const open=async()=>{await page.goto(url + '/index.html');await page.waitForFunction(()=>typeof connected==='function'&&connected());await page.evaluate(()=>{selectFixtures([1]);lightUI.controlTab='movement';go('light');});await page.locator('.move-settings').evaluate(el=>el.open=true);};
  await open();const pan=page.getByRole('button',{name:'Pan наоборот',exact:true});
  assert(await pan.isEnabled());
  // Reset only this isolated mock flag, regardless of previous engine.

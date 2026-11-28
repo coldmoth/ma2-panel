@@ -93,7 +93,7 @@ def test_browser_opens_only_when_http_ready():
         assert opened == []
         server.started = True
         await task
-        assert opened == ['http://127.0.0.1:8123/setup.html']
+        assert opened == ['http://127.0.0.1:8123/']
         stopped = SimpleNamespace(started=False, should_exit=True)
         await bridge.open_start_page(stopped, 8123, opened.append)
         assert len(opened) == 1

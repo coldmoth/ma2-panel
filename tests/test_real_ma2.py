@@ -1,5 +1,7 @@
 """Data from the real console (grandMA2 onPC 3.9.60.68, show "big room v2", 2026-10-18): what the mock-shaped code got wrong."""
 import json
+
+import pytest
 from pathlib import Path
 
 from ma2panel.commands import can_move
@@ -74,10 +76,16 @@ def test_real_echo_does_not_make_an_empty_slot_look_taken():
     assert not group_slot_empty(taken, 1, D["group_regex"], D["group_empty_regex"])
 
 
-def test_executor_list_steps_down_but_refuses_unproved_coverage(bridge_cfg, monkeypatch):
+@pytest.mark.parametrize('ceiling, expected', [(200, True), (128, False)])
+def test_executor_list_steps_down_but_refuses_unproved_coverage(bridge_cfg, monkeypatch, ceiling, expected):
     monkeypatch.setenv("MA2_MOCK_REAL", "1")
     with bridge_cfg(lambda cfg: cfg.update(show="big room v2"), settings=READ) as (ws, mock, path):
+        mock.exec_ceiling = ceiling
+        before = path.read_bytes()
         r = ask(ws, {"a": "scenes_import"})
         lists = [c for c in mock.received if c.startswith("List Executor")]
         assert lists[0].endswith(".250") and lists[1].endswith(".200"), lists
-        assert not r["ok"] and "охват" in r["err"], r
+        assert r["ok"] is expected, r
+        if not expected:
+            assert lists[2].endswith(".128") and "охват" in r["err"], (lists, r)
+            assert path.read_bytes() == before
