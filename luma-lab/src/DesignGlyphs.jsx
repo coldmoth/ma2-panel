@@ -30,24 +30,61 @@ function Technical({
   }
 }
 function Premium({
-  kind
+  kind,
+  lit = true,
+  dim = 85,
 }) {
   const body = {
     fill: "var(--dl-solid)"
   };
+  const level = lit ? Math.min(1, Math.max(0.18, dim / 100)) : 0;
+  const opticFill = lit ? "currentColor" : "#2b3044";
+  const opticOpacity = lit ? 0.42 + level * 0.54 : 0.48;
+  const coreOpacity = lit ? Math.min(0.85, 0.22 + level * 0.65) : 0;
   switch (kind) {
     case "head":
-      return <><path d="M4 12h4v10q8 9 16 0V12h4v12q-3 5-10 5h-4Q7 29 4 24ZM11 29h10v2H11Z" fill="currentColor" stroke="none" /><rect x="9" y="2" width="14" height="22" rx="6" {...body} /><ellipse cx="16" cy="9" rx="5" ry="3.5" className="dl-optic dl-optic-fill" /><path d="M13 19h6" /></>;
+      return <>
+        <path d="M4 12h4v10q8 9 16 0V12h4v12q-3 5-10 5h-4Q7 29 4 24ZM11 29h10v2H11Z" fill="currentColor" fillOpacity={lit ? 0.88 : 0.55} stroke="none" />
+        <rect x="9" y="2" width="14" height="22" rx="6" {...body} />
+        <ellipse cx="16" cy="9" rx="5" ry="3.5" fill={opticFill} fillOpacity={opticOpacity} stroke={lit ? "currentColor" : "none"} strokeWidth="0.9" />
+        {lit && <ellipse cx="16" cy="9" rx="2.1" ry="1.4" fill="#ffffff" fillOpacity={coreOpacity} stroke="none" />}
+        <path d="M13 19h6" />
+      </>;
     case "fresnel":
-      return <><path d="m9 7-6-4v9l4 4-4 4v9l6-4h14l6 4v-9l-4-4 4-4V3l-6 4Z" {...body} /><circle cx="16" cy="16" r="8" /><circle cx="16" cy="16" r="5" className="dl-optic dl-optic-fill" /><circle cx="16" cy="16" r="2" fill="var(--dl-surface)" stroke="none" /></>;
+      return <>
+        <path d="m9 7-6-4v9l4 4-4 4v9l6-4h14l6 4v-9l-4-4 4-4V3l-6 4Z" {...body} />
+        <circle cx="16" cy="16" r="8" />
+        <circle cx="16" cy="16" r="5.2" fill={opticFill} fillOpacity={opticOpacity} stroke={lit ? "currentColor" : "none"} strokeWidth="0.8" />
+        <circle cx="16" cy="16" r="2.2" fill={lit ? "#ffffff" : "var(--dl-surface)"} fillOpacity={lit ? coreOpacity : 0.85} stroke="none" />
+      </>;
     case "profile":
-      return <><path d="M2 10h13l7 4h7v11h-7l-7 3H2ZM8 28v3h11" {...body} /><path d="M5 7h9v3M8 10v17M20 14v11M29 13h2v13h-2" /><path d="M24 17v5" className="dl-optic" strokeWidth="3" /></>;
+      return <>
+        <path d="M2 10h13l7 4h7v11h-7l-7 3H2ZM8 28v3h11" {...body} />
+        <path d="M5 7h9v3M8 10v17M20 14v11M29 13h2v13h-2" />
+        <path d="M24 16.5v6" stroke={opticFill} strokeOpacity={opticOpacity} strokeWidth="3.2" />
+        {lit && <path d="M24 17.5v4" stroke="#ffffff" strokeOpacity={coreOpacity} strokeWidth="1.2" />}
+      </>;
     case "par":
-      return <><path d="m6 12 5 16h10l5-16Z" {...body} /><path d="M3 16v9l13 6 13-6v-9" /><ellipse cx="16" cy="10" rx="10" ry="7" {...body} /><ellipse cx="16" cy="10" rx="6" ry="4" className="dl-optic dl-optic-fill" /></>;
+      return <>
+        <path d="m6 12 5 16h10l5-16Z" {...body} />
+        <path d="M3 16v9l13 6 13-6v-9" />
+        <ellipse cx="16" cy="10" rx="10" ry="7" {...body} />
+        <ellipse cx="16" cy="10" rx="6.2" ry="4.2" fill={opticFill} fillOpacity={opticOpacity} stroke="none" />
+        {lit && <ellipse cx="16" cy="10" rx="2.6" ry="1.7" fill="#ffffff" fillOpacity={coreOpacity} stroke="none" />}
+      </>;
     case "washer":
-      return <><path d="M2 7h28v18H2ZM9 25v5h14v-5" {...body} />{[8, 16, 24].map(x => <path key={x} d={`M${x} 12v8`} className="dl-optic" strokeWidth="3" />)}<path d="M5 4h22" /></>;
+      return <>
+        <path d="M2 7h28v18H2ZM9 25v5h14v-5" {...body} />
+        <rect x="5" y="10.5" width="22" height="11" rx="2" fill={opticFill} fillOpacity={lit ? opticOpacity * 0.72 : 0.35} stroke="none" />
+        {[9, 16, 23].map(x => <path key={x} d={`M${x} 12v8`} stroke={lit ? "#ffffff" : "currentColor"} strokeOpacity={lit ? coreOpacity * 0.85 : 0.45} strokeWidth="2.2" />)}
+        <path d="M5 4h22" />
+      </>;
     default:
-      return <><path d="m16 2 14 14-14 14L2 16Z" {...body} /><path d="M12 12a4 4 0 0 1 8 0c0 3-4 3-4 6M16 23v.1" strokeWidth="2" /></>;
+      return <>
+        <path d="m16 2 14 14-14 14L2 16Z" {...body} />
+        <circle cx="16" cy="16" r="5" fill={opticFill} fillOpacity={opticOpacity} stroke="none" />
+        {lit && <circle cx="16" cy="16" r="2" fill="#ffffff" fillOpacity={coreOpacity} stroke="none" />}
+      </>;
   }
 }
 function Plot({
@@ -73,15 +110,23 @@ export function DesignGlyph({
   kind = "head",
   variant = "B",
   context = "plan",
+  lit = true,
+  dim = 85,
   ...props
 }) {
   const detailed = context !== "plan";
-  const [w, h] = kind === "bar" ? detailed ? [36, 8] : [26, 6] : detailed ? [context === "inspector" ? 36 : 32, context === "inspector" ? 36 : 32] : planSizes[kind];
-  return <svg width={w} height={h} viewBox={kind === "bar" ? "0 0 36 8" : "0 0 32 32"} fill="none" stroke="currentColor" strokeWidth={variant === "A" ? 1.35 : variant === "B" ? 1.2 : 1.6} strokeLinejoin="round" strokeLinecap="round" aria-hidden="true" {...props}>
+  const level = lit ? Math.min(1, Math.max(0.18, dim / 100)) : 0;
+  const [w, h] = kind === "bar" ? detailed ? [44, 10] : [32, 8] : detailed ? [context === "inspector" ? 36 : 32, context === "inspector" ? 36 : 32] : planSizes[kind];
+  const barViewBox = variant === "B" ? "0 0 44 10" : "0 0 36 8";
+  return <svg width={w} height={h} viewBox={kind === "bar" ? barViewBox : "0 0 32 32"} fill="none" stroke="currentColor" strokeWidth={variant === "A" ? 1.35 : variant === "B" ? 1.35 : 1.6} strokeLinejoin="round" strokeLinecap="round" aria-hidden="true" {...props}>
     {kind === "bar" ? <>
       {variant === "A" && <><rect x="1" y="1.5" width="34" height="5" rx=".5" /><path d="M4 4h28" className="dl-optic" /></>}
-      {variant === "B" && <><rect x=".5" y=".5" width="35" height="7" rx="2" fill="var(--dl-solid)" /><path d="M4 4h28" className="dl-optic" strokeWidth="2" /></>}
+      {variant === "B" && <>
+        <rect x="1" y="1" width="42" height="8" rx="4" fill="var(--dl-solid)" stroke="currentColor" strokeWidth="1.4" />
+        <rect x="4" y="3" width="36" height="4" rx="2" fill={lit ? "currentColor" : "#2b3044"} fillOpacity={lit ? 0.38 + level * 0.58 : 0.45} stroke="none" />
+        {lit && dim > 0 && <line x1="7.5" y1="5" x2="36.5" y2="5" stroke="#ffffff" strokeOpacity={Math.min(0.85, 0.22 + level * 0.62)} strokeWidth="1.35" strokeLinecap="round" />}
+      </>}
       {variant === "C" && <><path d="M1 1v6M35 1v6M1 4h34" /><path d="M4 4h7m2 0h10m2 0h7" className="dl-optic" strokeWidth="2" /></>}
-    </> : variant === "A" ? <Technical kind={kind} /> : variant === "B" ? <Premium kind={kind} /> : <Plot kind={kind} detailed={detailed} />}
+    </> : variant === "A" ? <Technical kind={kind} /> : variant === "B" ? <Premium kind={kind} lit={lit} dim={dim} /> : <Plot kind={kind} detailed={detailed} />}
   </svg>;
 }

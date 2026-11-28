@@ -52,7 +52,9 @@ export function Icon({ name, size = 18, ...props }) {
     </svg>
   );
 }
-export function FixtureGlyph({kind="head",size=32,color="currentColor"}) {
-  const compact = kind === "par" ? size*.75 : size;
-  return <DesignGlyph kind={kind} variant="B" context="catalog" width={kind === "bar" ? size : compact} height={kind === "bar" ? Math.max(6,size*.22) : compact} style={{color,"--dl-solid":"#222638","--dl-surface":"#131620","--optic":color}} />;
+export function FixtureGlyph({kind="head",size=32,color="currentColor",lit=true,dim=85}) {
+  const compact = kind === "par" ? size * 0.82 : size;
+  const barW = Math.round(size * 1.35);
+  const barH = Math.max(8, Math.round(size * 0.32));
+  return <DesignGlyph kind={kind} variant="B" context="catalog" lit={lit} dim={dim} width={kind === "bar" ? barW : compact} height={kind === "bar" ? barH : compact} style={{color,"--dl-solid":"#181b28","--dl-surface":"#121520","--optic":color}} />;
 }
