@@ -541,13 +541,22 @@ export default function Stage({
               if (v.pan == null || v.tilt == null) return null;
               const direction = headDirection(shownF, v);
               if (direction == null) return null;
-              const reach = 0.25 + (clamp(v.tilt, 0, 100) / 100) * 0.08;
-              const [tx, ty] = p(
-                clamp(shownF.x + Math.cos(direction) * reach, 0.02, 0.98),
-                clamp(shownF.y + Math.sin(direction) * reach, 0.02, 0.98),
-              );
-              const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf: 3.5 });
-              if (!geom) return null;
+              const signedTilt = (clamp(v.tilt, 0, 100) - 50) / 50;
+              const absTilt = Math.abs(signedTilt);
+              const effectiveDir = signedTilt < 0 ? direction + Math.PI : direction;
+              const reach = absTilt < 0.015 ? 0 : 0.56 * Math.pow(absTilt, 0.85);
+              const [tx, ty] =
+                reach === 0
+                  ? [sx, sy]
+                  : p(
+                      clamp(shownF.x + Math.cos(effectiveDir) * reach, 0.02, 0.98),
+                      clamp(shownF.y + Math.sin(effectiveDir) * reach, 0.02, 0.98),
+                    );
+              const zoomScale = typeof v.zoom === "number" ? 0.72 + (clamp(v.zoom, 0, 100) / 100) * 0.6 : 1;
+              const dist = Math.hypot(tx - sx, ty - sy);
+              const endHalf = clamp((14 + dist * 0.14) * zoomScale, 12, 34);
+              const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf: 3.5, endHalf });
+              const spotRadius = Math.round((geom ? geom.r1 : 15 * zoomScale));
               return {
                 id: f.id,
                 mode: "head",
@@ -555,6 +564,7 @@ export default function Stage({
                 sy,
                 tx,
                 ty,
+                spotRadius,
                 color,
                 opacity: level * 0.78 * staleFactor,
                 geom,
@@ -779,17 +789,29 @@ export default function Stage({
                 }
 
                 if (item.mode === "head" || item.mode === "profile") {
-                  const spotRx = Math.round(item.geom.r1 * (top ? 1.08 : 1.24));
-                  const spotRy = Math.round(item.geom.r1 * (top ? 1.08 : 0.74));
+                  const baseR = item.spotRadius ?? item.geom?.r1 ?? 16;
+                  const spotRx = Math.round(baseR * (top ? 1.08 : 1.24));
+                  const spotRy = Math.round(baseR * (top ? 1.08 : 0.74));
                   return (
                     <g key={item.id} opacity={item.opacity}>
                       <circle cx={item.sx} cy={item.sy} r="12" fill={`url(#spot-${item.id})`} opacity="0.65" />
-                      <path
-                        data-beam={item.id}
-                        d={item.geom.d}
-                        fill={`url(#beam-${item.id})`}
-                        filter="url(#beamBlur)"
-                      />
+                      {item.geom ? (
+                        <path
+                          data-beam={item.id}
+                          d={item.geom.d}
+                          fill={`url(#beam-${item.id})`}
+                          filter="url(#beamBlur)"
+                        />
+                      ) : (
+                        <ellipse
+                          data-beam={item.id}
+                          cx={item.sx}
+                          cy={item.sy}
+                          rx={Math.round(spotRx * 1.1)}
+                          ry={Math.round(spotRy * 1.1)}
+                          fill={`url(#spot-${item.id})`}
+                        />
+                      )}
                       <ellipse cx={item.tx} cy={item.ty} rx={spotRx} ry={spotRy} fill={`url(#spot-${item.id})`} />
                     </g>
                   );
@@ -828,7 +850,11 @@ export default function Stage({
               const on = selection.includes(f.id);
               const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
               const hit = editing ? rawHit : Math.min(22, rawHit);
-              const headDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
+              const rawHeadDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
+              const headDir =
+                rawHeadDir != null && typeof v.tilt === "number" && v.tilt < 50
+                  ? rawHeadDir + Math.PI
+                  : rawHeadDir;
               const angle =
                 fixtureAngle(shownF, kind, hall) +
                 (headDir != null ? (headDir * 180) / Math.PI + 90 : 0);
