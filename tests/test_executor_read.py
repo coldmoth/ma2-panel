@@ -38,12 +38,15 @@ def test_import_without_recognised_show_identity_is_cancelled(bridge_cfg):
 
 @pytest.mark.parametrize("action", ["scenes_import", "ma2_import"])
 @pytest.mark.parametrize("failed_page", [1, 2])
-def test_shortened_executor_range_refuses_import_without_changing_plan(bridge_cfg, action, failed_page):
+def test_shortened_executor_range_below_190_refuses_import_without_changing_plan(bridge_cfg, action, failed_page):
     with bridge_cfg() as (ws, mock, path):
         original = mock._reply
         mock.rows["2.101"] = "Second page"
         def reply(cmd):
-            if cmd == f"List Executor {failed_page}.1 Thru {failed_page}.250":
+            if cmd in (
+                f"List Executor {failed_page}.1 Thru {failed_page}.250",
+                f"List Executor {failed_page}.1 Thru {failed_page}.200",
+            ):
                 return "Error #9: NUMBER TOO LARGE\r\n[Group]>"
             return original(cmd)
         mock._reply = reply
@@ -61,7 +64,8 @@ def test_shortened_executor_range_refuses_import_without_changing_plan(bridge_cf
         assert [c for c in mock.received if c.startswith("List Executor")] == [
             *[f"List Executor 1.1 Thru 1.250"] * (failed_page == 2),
             f"List Executor {failed_page}.1 Thru {failed_page}.250",
-            f"List Executor {failed_page}.1 Thru {failed_page}.200"]
+            f"List Executor {failed_page}.1 Thru {failed_page}.200",
+            f"List Executor {failed_page}.1 Thru {failed_page}.128"]
         assert path.read_bytes() == before
         # The next explicit attempt starts from the requested range, not a cached
         # ceiling learned from a different failure/context.
@@ -71,6 +75,28 @@ def test_shortened_executor_range_refuses_import_without_changing_plan(bridge_cf
         assert [c for c in mock.received if c.startswith("List Executor")] == [
             "List Executor 1.1 Thru 1.250", "List Executor 2.1 Thru 2.250"]
         assert any(s["exec"] == "2.101" for s in json.loads(path.read_text())["scenes"])
+
+
+def test_executor_range_200_fallback_imports_real_3963_scenes(bridge_cfg):
+    with bridge_cfg() as (ws, mock, path):
+        original = mock._reply
+        def reply(cmd):
+            if cmd == "List Executor 1.1 Thru 1.250":
+                return "Error #9: NUMBER TOO LARGE\r\n[Group]>"
+            if cmd == "List Executor 1.1 Thru 1.200":
+                return (
+                    "Executing : List Executor 1.1 Thru 1.200\r\n"
+                    "Exec   1.1  No.=1.1 Name=FRONT PAR 1 Sequence=Seq 39(2) Width=1 SwopProtect=off Chaser=off Priority=Normal PlaybackMaster=Pb None\r\n"
+                    "Exec 1.101  No.=1.101 Name=COLOR WINDOW Sequence=Seq 42(8) Width=1 Chaser=on Priority=Normal PlaybackMaster=Pb None\r\n"
+                    "[Group]>"
+                )
+            return original(cmd)
+        mock._reply = reply
+        result = ask(ws, {"a": "scenes_import"})
+        assert result["ok"] is True
+        scenes = {s["exec"]: s["label"] for s in json.loads(path.read_text())["scenes"]}
+        assert scenes["1.1"] == "FRONT PAR 1"
+        assert scenes["1.101"] == "COLOR WINDOW"
 
 
 @pytest.mark.parametrize("reply,unknown", [

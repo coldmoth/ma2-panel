@@ -1530,8 +1530,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         return ma2.get("list_cmd", "List Executor {page}.1 Thru {page}.{top}").format(page=page, top=top)
 
     async def list_execs(page, context):
-        """onPC 3.9.60 answers "List Executor 1.1 Thru 1.250" with Error #9: NUMBER TOO LARGE (hall 2026-10-18).
-        A smaller accepted range is diagnostic evidence, never proof of complete coverage."""
+        """grandMA2 3.9 answers "List Executor 1.1 Thru 1.250" with Error #9: NUMBER TOO LARGE, while
+        1..200 succeeds and covers faders (1..90) and buttons (101..190). Refuse only below 190."""
         top = 250
         while True:
             require_scene_context(context)
@@ -1540,7 +1540,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             require_scene_context(context)
             lower = [n for n in (200, 128, 100, 90, 60, 30, 15) if n < top]
             if ok or "too large" not in reply.lower() or not lower:
-                if ok and top < 250:
+                if ok and top < 190:
                     raise ActionError(f"List Executor {page}: охват не подтверждён после уменьшения диапазона до {top}; "
                                       "сцены не импортированы. Нужна проверка адресов на MA2; сырой ответ — в Диагностике")
                 return ok, reply

@@ -143,9 +143,26 @@ def test_zoom_rejects():
     with pytest.raises(ActionError): build({"a": "zoom", "v": "1; ClearAll"}, MCFG)
 
 def test_pages():
-    from ma2panel.commands import parse_executors
+    from ma2panel.commands import parse_executors, unrecognised_lines
     assert build({"a": "page_go", "n": 4}, CFG) == ["Page 4"]
     assert parse_executors('  Executor 1.101  Pia"no  Sequence 1\r\nnoise\r\n 1.7   Go\r\n[Channel]>') == [("1.101", "Piano"), ("1.7", "Go")]
+
+    real_3963 = (
+        "[Channel]>Executing : List Executor 1.1 Thru 1.200\r\n"
+        "Exec   1.1  No.=1.1 Name=FRONT PAR 1 Sequence=Seq 39(2) Width=1 SwopProtect=off Chaser=off Priority=Normal PlaybackMaster=Pb None\r\n"
+        "Exec 1.101  No.=1.101 Name=COLOR WINDOW Sequence=Seq 42(8) Width=1 Chaser=on Priority=Normal PlaybackMaster=Pb None\r\n"
+        'Exec 1.102  No.=1.102 Name="Warm Wash" Sequence=Seq 43(1)\r\n'
+        "Exec 1.103  No.=1.103 Name=Solo Tail\r\n"
+        "[Channel]>"
+    )
+    assert parse_executors(real_3963) == [
+        ("1.1", "FRONT PAR 1"),
+        ("1.101", "COLOR WINDOW"),
+        ("1.102", "Warm Wash"),
+        ("1.103", "Solo Tail"),
+    ]
+    assert unrecognised_lines(real_3963) == 0
+    assert parse_executors("Exec 1.104  No.=1.104 Name= Sequence=Seq 44(1)\r\n[Channel]>") == []
 
 def test_parse_running():
     from ma2panel.commands import parse_running

@@ -157,6 +157,7 @@ def unrecognised_lines(reply: str) -> int:
 # an optional pool number, the page.number, the same page.number once more if repeated, then the name.
 # ponytail: real List Executor rows were never captured; widen here when the hall shows them.
 EXEC_ROW = re.compile(r"\s*(?:(?:Executor|Exec)\s+)?(?:\d+\s+)?(\d+\.\d+)\s+(?:\1\s+)?(.+?)\s*$", re.I)
+EXEC_NAME_KV = re.compile(r"(?:^|\s)Name=(.*?)(?=\s+[A-Za-z][A-Za-z0-9_.]*=|$)")
 
 
 def parse_executors(reply: str) -> list[tuple[str, str]]:
@@ -166,7 +167,12 @@ def parse_executors(reply: str) -> list[tuple[str, str]]:
         if is_error_reply(line) or re.match(r"(?i)^(?:warning|no\.?\s+name)\b", line):
             continue
         m = EXEC_ROW.match(line)
-        label = re.split(r"\s{2,}", m[2])[0].replace('"', "").strip() if m else ""
+        if not m:
+            continue
+        body = m[2]
+        kv_name = EXEC_NAME_KV.search(body)
+        raw_label = kv_name[1] if kv_name else re.split(r"\s{2,}", body)[0]
+        label = raw_label.replace('"', "").strip()
         if label:
             found.append((m[1], label))
     return found
