@@ -23,8 +23,15 @@ test("classification and explicit visual override never alter MA2 type", () => {
   assert.equal(fixtureKind({ type: "Unknown" }), "generic");
   assert.equal(fixtureKind({ type: "Moving Head", icon: "bar" }), "bar");
 });
-test("unknown capability stays unavailable and missing fixture never controllable", () => {
-  assert.equal(supports({ type: "Unknown" }, "dim", {}), false);
+test("dim/color stay controllable without valid dmx_map, missing fixture never controllable", () => {
+  assert.equal(supports({ type: "Unknown" }, "dim", {}), true);
+  assert.equal(supports({ type: "Unknown" }, "color", {}), true);
+  assert.equal(supports({ type: "Unknown", color: "none" }, "color", {}), false);
+  assert.equal(supports({ type: "Unknown" }, "zoom", {}), false);
+  assert.equal(supports({ type: "Stale" }, "dim", { dmx_map: { Stale: { stale: true } } }), true);
+  assert.equal(supports({ type: "Unsup" }, "color", { dmx_map: { Unsup: { unsupported: true } } }), true);
+  assert.equal(supports({ type: "DimOnly" }, "dim", { dmx_map: { DimOnly: { dim: 1, has: [] } } }), true);
+  assert.equal(supports({ type: "DimOnly" }, "color", { dmx_map: { DimOnly: { dim: 1, has: [] } } }), false);
   assert.equal(
     supports({ missing: true, params: ["Dimmer"] }, "dim", {}),
     false,

@@ -7,6 +7,7 @@ import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { SelectableCard } from "@astryxdesign/core/SelectableCard";
 import { Switch } from "@astryxdesign/core/Switch";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Action, ErrorDetails } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
@@ -1199,6 +1200,259 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
   );
 }
 
+function DiagnosticsUploadCard({ isMock, isLocal }) {
+  const { t } = useLanguage();
+  const [localOnly403, setLocalOnly403] = useState(false);
+  const [latest, setLatest] = useState(null);
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [statusError, setStatusError] = useState("");
+  const [awaitingReceipt, setAwaitingReceipt] = useState(() => {
+    try {
+      return (localStorage.getItem("ma2.diag-report-id") || "").startsWith("pending:");
+    } catch {
+      return false;
+    }
+  });
+  const reportIdRef = useRef(null);
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  if (reportIdRef.current === null) {
+    try {
+      const saved = localStorage.getItem("ma2.diag-report-id") || "";
+      reportIdRef.current = saved.startsWith("pending:") ? saved.slice(8) : saved;
+    } catch {
+      reportIdRef.current = "";
+    }
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const rejectedBeforeSave = (data) =>
+    !data?.report_id && ["collection", "size", "invalid", "busy"].includes(data?.error);
+
+  const applyData = useCallback((raw, receipt = false) => {
+    let data = raw || {};
+    let waitingRec = awaitingReceipt;
+    if (receipt && rejectedBeforeSave(data)) {
+      waitingRec = false;
+      setAwaitingReceipt(false);
+      try {
+        if (reportIdRef.current) localStorage.setItem("ma2.diag-report-id", reportIdRef.current);
+      } catch {}
+    }
+    if (waitingRec && !receipt && data.ok && data.report_id !== reportIdRef.current) {
+      data = { ok: true, configured: data.configured, state: "unconfirmed", report_id: reportIdRef.current };
+    }
+    if (data.report_id && data.state !== "unconfirmed") {
+      reportIdRef.current = data.report_id;
+      setAwaitingReceipt(false);
+      try {
+        localStorage.setItem("ma2.diag-report-id", data.report_id);
+      } catch {}
+    }
+    setLatest(data);
+    setStatusError("");
+  }, [awaitingReceipt]);
+
+  const loadStatus = useCallback(async () => {
+    if (!isLocal || isMock || busy) return;
+    setLoading(true);
+    const started = generationRef.current;
+    try {
+      const res = await fetch("/api/diag/upload", { cache: "no-store" });
+      if (!mountedRef.current || started !== generationRef.current) return;
+      if (res.status === 403) {
+        setLocalOnly403(true);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (!data.ok && !data.report_id)) {
+        throw new Error(data.err || `HTTP ${res.status}`);
+      }
+      applyData(data, false);
+    } catch (error) {
+      if (!mountedRef.current || started !== generationRef.current) return;
+      setStatusError(error?.message || t("settings.diagUploadLoadError"));
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  }, [applyData, busy, isLocal, isMock, t]);
+
+  useEffect(() => {
+    if (isLocal && !isMock) loadStatus();
+  }, [isLocal, isMock, loadStatus]);
+
+  async function sendReport() {
+    if (!isLocal || isMock || busy) return;
+    if (latest?.automatic && latest.state !== "sent") {
+      loadStatus();
+      return;
+    }
+    generationRef.current += 1;
+    setBusy(true);
+    setStatusError("");
+    try {
+      let id = reportIdRef.current;
+      if (!id || (latest?.state === "sent" && !awaitingReceipt)) {
+        id = crypto.randomUUID();
+      }
+      reportIdRef.current = id;
+      try {
+        localStorage.setItem("ma2.diag-report-id", `pending:${id}`);
+      } catch {
+        throw new Error(t("settings.diagUploadStorageError"));
+      }
+      setAwaitingReceipt(true);
+      setLatest((prev) => ({ ...(prev || {}), state: "unconfirmed", report_id: id, automatic: false }));
+      const res = await fetch("/api/diag/queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Diag-Upload": "1" },
+        body: JSON.stringify({ report_id: id, description }),
+      });
+      if (!mountedRef.current) return;
+      if (res.status === 403) {
+        setLocalOnly403(true);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.err || `HTTP ${res.status}`);
+      applyData(data, true);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setStatusError(error?.message || t("settings.diagUploadSendError"));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  const waiting = Boolean(latest?.report_id && latest.state !== "sent");
+  const cannotSend =
+    !latest ||
+    (latest.automatic && latest.state !== "sent") ||
+    (!latest.ok && !latest.report_id && !rejectedBeforeSave(latest));
+
+  const badgeVariant =
+    latest?.state === "sent"
+      ? "success"
+      : latest?.state === "rejected" || statusError
+        ? "error"
+        : waiting
+          ? "warning"
+          : "neutral";
+
+  const statusText = (() => {
+    if (statusError) return statusError;
+    if (!latest) return t("settings.diagUploadIdle");
+    if (!latest.ok && !latest.report_id) return latest.err || t("settings.diagUploadLoadError");
+    if (latest.state === "unconfirmed") return t("settings.diagUploadUnconfirmed");
+    if (latest.state === "sent") return t("settings.diagUploadSent", { number: latest.number });
+    if (latest.state === "accepted") return t("settings.diagUploadAccepted");
+    if (!latest.configured) return latest.err || t("settings.diagUploadNotConfigured");
+    if (latest.state === "pending") return t("settings.diagUploadPending");
+    if (latest.state === "rejected" || (waiting && latest.error && latest.error !== "network")) {
+      return latest.err || t("settings.diagUploadRejected");
+    }
+    if (waiting && latest.automatic) return t("settings.diagUploadQueued");
+    if (latest.state === "prepared") return t("settings.diagUploadPrepared");
+    if (latest.err) return latest.err;
+    return t("settings.diagUploadIdle");
+  })();
+
+  const sendLabel =
+    waiting && latest?.automatic
+      ? t("settings.diagUploadSavedBtn")
+      : latest?.state === "pending"
+        ? t("settings.diagUploadCheckBtn")
+        : latest?.state === "sent"
+          ? t("settings.diagUploadSendNewBtn")
+          : t("settings.diagUploadSendBtn");
+
+  return (
+    <Card variant="default" padding={4} className="prep-card">
+      <div className="prep-card-head">
+        <div className="settings-section-title">
+          <Icon name="info" />
+          <div>
+            <h3>{t("settings.diagUploadTitle")}</h3>
+            <p>{t("settings.diagUploadHint")}</p>
+          </div>
+        </div>
+        {!isMock && isLocal && !localOnly403 && latest?.state && (
+          <Badge variant={badgeVariant} label={latest.state === "sent" ? `#${latest.number}` : latest.state} />
+        )}
+      </div>
+
+      {!isLocal || localOnly403 ? (
+        <Banner
+          status="info"
+          title={t("settings.diagUploadLocalOnlyTitle")}
+          description={t("settings.diagUploadLocalOnlyDesc")}
+        />
+      ) : isMock ? (
+        <Banner
+          status="info"
+          title={t("settings.diagUploadMockTitle")}
+          description={t("settings.diagUploadMockDesc")}
+        />
+      ) : (
+        <div className="update-card-body">
+          <TextArea
+            label={t("settings.diagUploadDescLabel")}
+            placeholder={t("settings.diagUploadDescPlaceholder")}
+            value={description}
+            onChange={setDescription}
+            rows={2}
+            width="100%"
+            htmlMaxLength={1000}
+            isOptional
+            isDisabled={busy || waiting}
+          />
+          <Banner
+            status={
+              statusError || latest?.state === "rejected"
+                ? "error"
+                : latest?.state === "sent"
+                  ? "success"
+                  : waiting
+                    ? "warning"
+                    : "info"
+            }
+            title={statusText}
+          />
+          <div className="prep-actions-row">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              label={sendLabel}
+              isLoading={busy}
+              isDisabled={busy || cannotSend}
+              onClick={sendReport}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              label={t("settings.diagUploadRefreshBtn")}
+              isLoading={loading}
+              isDisabled={busy || loading}
+              onClick={loadStatus}
+            />
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function DiagnosticsSection({ state, isLocal }) {
   const { t } = useLanguage();
   const [diag, setDiag] = useState(null);
@@ -1318,6 +1572,8 @@ function DiagnosticsSection({ state, isLocal }) {
           )}
         </section>
       )}
+
+      <DiagnosticsUploadCard isMock={state.status?.mock === true} isLocal={isLocal} />
 
       <section className="settings-section">
         <div className="settings-section-title">

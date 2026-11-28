@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { bridge } from "./client.mjs";
 import { Icon } from "./Icons.jsx";
 import { Action, Range, Modal, ErrorDetails, useStored } from "./ui.jsx";
@@ -47,6 +48,7 @@ export default function App() {
     [hallDraft, setHallDraft] = useState(null),
     [undoing, setUndoing] = useState(false),
     [releasingHighlight, setReleasingHighlight] = useState(false),
+    [clearingBlackout, setClearingBlackout] = useState(false),
     [wizardOpen, setWizardOpen] = useState(() => {
       try {
         return new URLSearchParams(window.location.search).get("setup") === "1";
@@ -238,6 +240,7 @@ export default function App() {
     blackoutUnknown = phase && !["idle", "active"].includes(phase),
     blackoutActive = phase === "active",
     blackoutBlock = bridge.blockReason("blackout"),
+    blackoutClearBlock = bridge.blockReason("blackout_clear"),
     masterBlock = bridge.blockReason("master"),
     undoBlock = bridge.blockReason("undo"),
     highlightOffBlock = bridge.blockReason("highlight_off");
@@ -255,6 +258,18 @@ export default function App() {
       bridge.report(e);
     } finally {
       setReleasingHighlight(false);
+    }
+  }
+  async function clearUnknownBlackout() {
+    if (clearingBlackout || blackoutClearBlock) return;
+    setClearingBlackout(true);
+    try {
+      await bridge.action({ a: "blackout_clear", confirm: true });
+      setModal((m) => (m === "clearBlackout" ? null : m));
+    } catch (e) {
+      bridge.report(e);
+    } finally {
+      setClearingBlackout(false);
     }
   }
   const actionHistory = Array.isArray(state.actionHistory) ? state.actionHistory : [];
@@ -596,6 +611,16 @@ export default function App() {
                 {errorMessage(state.error, t) || planMessage ||
                   errorMessage(blackoutBlock, t)}
               </span>
+              {blackoutUnknown && (
+                <button
+                  type="button"
+                  disabled={clearingBlackout || !!blackoutClearBlock}
+                  title={errorMessage(blackoutClearBlock, t)}
+                  onClick={() => setModal("clearBlackout")}
+                >
+                  {t("shell.blackoutClearBtn")}
+                </button>
+              )}
               {!state.error && canCreatePlan && (
                 <button onClick={() => setModal({ createPlanFor: deskShow })}>{t("shell.createPlan")}</button>
               )}
@@ -787,6 +812,19 @@ export default function App() {
           </p>
         </Modal>
       )}
+      <AlertDialog
+        isOpen={modal === "clearBlackout"}
+        onOpenChange={(open) => {
+          if (!open && !clearingBlackout) setModal((m) => (m === "clearBlackout" ? null : m));
+        }}
+        title={t("shell.blackoutClearTitle")}
+        description={t("shell.blackoutClearDesc")}
+        cancelLabel={t("common.cancel")}
+        actionLabel={t("shell.blackoutClearConfirm")}
+        actionVariant="primary"
+        isActionLoading={clearingBlackout}
+        onAction={clearUnknownBlackout}
+      />
       {modal === "releaseHighlight" && (
         <Modal title={t("shell.highlightReleaseTitle")} onClose={() => setModal(null)}>
           <p className="muted">{t("shell.highlightReleaseWarn", { count: hl.zone?.length || 0 })}</p>

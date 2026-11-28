@@ -38,7 +38,11 @@ export function supports(f, key, config = {}) {
   }[key];
   if (re && params.some((p) => re.test(p))) return true;
   const map = config.dmx_map?.[f.type];
-  if (!map || map.stale) return false;
+  if (!map || map.stale || map.unsupported) {
+    if (key === "dim") return true;
+    if (key === "color") return f.color !== "none";
+    return false;
+  }
   if (key === "dim") return Number.isInteger(map.dim) && map.dim > 0;
   if (key === "color")
     return ["r", "g", "b"].every((k) => Number.isInteger(map[k]) && map[k] > 0);
