@@ -493,7 +493,7 @@ export function HallScenesPanel({
           )}
           {onShortcuts && (
             <Button
-              label={t("scenes.assignKeys")}
+              label={t("scenes.keysShort")}
               variant="secondary"
               size="sm"
               icon={<Icon name="keyboard" size={14} />}

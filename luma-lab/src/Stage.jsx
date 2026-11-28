@@ -64,6 +64,7 @@ export default function Stage({
   const groupToggle = useRef(null);
   const groupPopup = useRef(null);
   const multiToggle = useRef(null);
+  const viewToggle = useRef(null);
   const draftControls = useRef(null);
   const detailsPanel = useRef(null);
   const wasPicking = useRef(false);
@@ -71,7 +72,7 @@ export default function Stage({
   const drag = useRef(null);
   const pointers = useRef(new Map());
   const pinch = useRef(null);
-  const pinchEndedAt = useRef(0);
+  const pinchEndedAt = useRef(-Infinity);
   const zoomRef = useRef(zoom);
   const offsetRef = useRef(offset);
   zoomRef.current = zoom;
@@ -704,8 +705,13 @@ export default function Stage({
                   : 0);
               const isLit = !editing && !f.missing && !blackoutActive && typeof v.dim === "number" && v.dim > 0;
               const glowColor = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
-              const hitW = editing || touchTarget ? hit * 2 : kind === "bar" ? 44 : 34;
-              const hitH = editing || touchTarget ? hit * 2 : kind === "bar" ? 26 : 38;
+              const hitW = editing || touchTarget ? hit * 2 : kind === "bar" ? 46 : 34;
+              const hitH = editing || touchTarget ? hit * 2 : kind === "bar" ? 22 : 38;
+              const barRad = (angle * Math.PI) / 180;
+              const idY =
+                kind === "bar"
+                  ? Math.round(Math.abs(Math.sin(barRad)) * (w / 2) + Math.abs(Math.cos(barRad)) * (h / 2) + 12)
+                  : 24;
               return (
                 <g
                   key={f.id}
@@ -749,6 +755,7 @@ export default function Stage({
                     width={hitW}
                     height={hitH}
                     rx="8"
+                    transform={kind === "bar" ? `rotate(${angle})` : undefined}
                     fill={on ? "rgba(180, 156, 250, 0.16)" : "transparent"}
                     stroke={candidate === f.id ? "#f7de9e" : on ? "#c1a5ff" : "none"}
                     strokeWidth={candidate === f.id || (on && pickingMany) ? 2 : 1.5}
@@ -767,7 +774,7 @@ export default function Stage({
                   {ids && (
                     <text
                       x="0"
-                      y={kind === "bar" ? 19 : 24}
+                      y={idY}
                       textAnchor="middle"
                       fontSize="10"
                       fontWeight={on ? "700" : "600"}
@@ -853,6 +860,29 @@ export default function Stage({
                 {pickingMany ? `✓ ${t("hall.multiShort")}` : t("hall.multiShort")}
               </button>
             )}
+            {viewOpen && (
+              <span
+                data-shortcut-layer="hall-view"
+                style={{
+                  position: "fixed",
+                  width: 0,
+                  height: 0,
+                  overflow: "hidden",
+                  pointerEvents: "none",
+                }}
+              >
+                <button
+                  type="button"
+                  data-shortcut-dismiss
+                  tabIndex={-1}
+                  aria-label={t("common.close")}
+                  onClick={() => {
+                    setViewOpen(false);
+                    viewToggle.current?.focus();
+                  }}
+                />
+              </span>
+            )}
             <Popover
               isOpen={viewOpen}
               onOpenChange={setViewOpen}
@@ -860,59 +890,66 @@ export default function Stage({
               alignment="end"
               presentation="popover"
               padding={3}
-              width={236}
+              width={272}
               label={t("hall.viewOptions")}
               className="stage-view-popover"
               content={
-                <div className="stage-view-menu" data-shortcut-layer="hall-view">
-                  <div className="stage-view-section">
-                    <span className="stage-view-label">{t("hall.projection")}</span>
-                    <ButtonGroup label={t("hall.projection")} size="sm" className="stage-view-segments">
-                      <Button
-                        label={t("hall.perspective")}
-                        variant={!top ? "primary" : "secondary"}
+                viewOpen ? (
+                  <div className="stage-view-menu">
+                    <div className="stage-view-section">
+                      <span className="stage-view-label">{t("hall.projection")}</span>
+                      <ButtonGroup label={t("hall.projection")} size="sm" className="stage-view-segments">
+                        <Button
+                          label={t("hall.perspective")}
+                          variant={!top ? "primary" : "secondary"}
+                          size="sm"
+                          aria-pressed={!top}
+                          onClick={() => setTop(false)}
+                        />
+                        <Button
+                          label={t("hall.top")}
+                          variant={top ? "primary" : "secondary"}
+                          size="sm"
+                          aria-pressed={top}
+                          onClick={() => setTop(true)}
+                        />
+                      </ButtonGroup>
+                    </div>
+                    <div className="stage-view-switches">
+                      <Switch
+                        label={t("hall.showIdsLabel")}
+                        labelPosition="start"
+                        labelSpacing="spread"
                         size="sm"
-                        aria-pressed={!top}
-                        onClick={() => setTop(false)}
+                        width="100%"
+                        value={ids}
+                        onChange={setIds}
                       />
-                      <Button
-                        label={t("hall.top")}
-                        variant={top ? "primary" : "secondary"}
+                      <Switch
+                        label={t("hall.showBeamsLabel")}
+                        labelPosition="start"
+                        labelSpacing="spread"
                         size="sm"
-                        aria-pressed={top}
-                        onClick={() => setTop(true)}
+                        width="100%"
+                        value={beams}
+                        onChange={setBeams}
                       />
-                    </ButtonGroup>
+                    </div>
+                    <small className="stage-view-footnote">
+                      {state.status?.mock ? t("hall.mockLightingHint") : t("hall.liveLightingHint")}
+                    </small>
                   </div>
-                  <div className="stage-view-switches">
-                    <Switch
-                      label={t("hall.showIdsLabel")}
-                      labelPosition="start"
-                      labelSpacing="spread"
-                      size="sm"
-                      width="100%"
-                      value={ids}
-                      onChange={setIds}
-                    />
-                    <Switch
-                      label={t("hall.showBeamsLabel")}
-                      labelPosition="start"
-                      labelSpacing="spread"
-                      size="sm"
-                      width="100%"
-                      value={beams}
-                      onChange={setBeams}
-                    />
-                  </div>
-                  <small className="stage-view-footnote">
-                    {state.status?.mock ? t("hall.mockLightingHint") : t("hall.liveLightingHint")}
-                  </small>
-                </div>
+                ) : null
               }
             >
               {(triggerProps) => (
                 <button
                   {...triggerProps}
+                  ref={(node) => {
+                    viewToggle.current = node;
+                    if (typeof triggerProps.ref === "function") triggerProps.ref(node);
+                    else if (triggerProps.ref) triggerProps.ref.current = node;
+                  }}
                   type="button"
                   className={`stage-pill ${viewOpen ? "active" : ""}`}
                 >

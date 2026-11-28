@@ -3353,7 +3353,7 @@ input[type="range"]:disabled {
   letter-spacing: 0.14em;
 }
 .collapse-button {
-  top: 66px;
+  top: 16px;
 }
 .main-nav {
   padding: 12px 10px 8px;
@@ -3992,14 +3992,18 @@ input[type="range"]:disabled {
 }
 .hall-scenes-footer {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   margin-top: auto;
 }
-.hall-scenes-footer > button {
-  flex: 1;
+.hall-scenes-footer > button:first-child {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.hall-scenes-footer > button:last-child {
+  flex: 0 0 auto;
   justify-content: center;
 }
 
