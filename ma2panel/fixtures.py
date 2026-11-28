@@ -129,6 +129,16 @@ def parse_export(xml_text: str, skipped: list | None = None) -> list[dict]:
 TYPE_ATTRS = {"DIM": "dim", "COLORRGB1": "r", "COLORRGB2": "g", "COLORRGB3": "b"}
 
 
+def _float_attr(elem, key: str) -> float | None:
+    raw = elem.get(key)
+    if raw is None or raw == "":
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
 def parse_fixture_type(xml_text: str) -> dict:
     """{dim, r, g, b}: 1-based DMX channel of each attribute, from an Export FixtureType file (<ChannelType attribute=.. coarse=..>).
     Only a single unshifted module instance is supported."""
@@ -140,7 +150,7 @@ def parse_fixture_type(xml_text: str) -> dict:
     instances = [e for e in root.iter() if local(e.tag) == "Instance"]
     if (sum(local(e.tag) == "Module" for e in root.iter()) > 1
             or len(instances) > 1
-            or any(e.get("module_index") != "0" or e.get("patch") != "1" for e in instances)
+            or any((e.get("module_index") or "0") != "0" or (e.get("patch") or "1") != "1" for e in instances)
             or any(local(e.tag) == "Instances" and not instances for e in root.iter())):
         return {"unsupported": True, "has": []}
     module = next((e for e in root.iter() if local(e.tag) == "Module"), root)
@@ -154,10 +164,29 @@ def parse_fixture_type(xml_text: str) -> dict:
                 spec["shutter"] = int(coarse)
                 for child in e.iter():
                     name = (child.get("name") or "").strip().lower()
-                    key = "shutter_open" if name in ("open", "shutter open") else "shutter_closed" if name in ("closed", "shutter closed") else None
+                    if re.fullmatch(r"(?:shutter\s+)?open(?:\s*\(\d+\))?", name):
+                        key = "shutter_open"
+                    elif re.fullmatch(r"(?:shutter\s+)?closed?(?:\s*\(\d+\))?", name):
+                        key = "shutter_closed"
+                    else:
+                        key = None
                     lo, hi = child.get("from_dmx", ""), child.get("to_dmx", "")
                     if key and lo.isdigit() and hi.isdigit() and 0 <= int(lo) <= int(hi) <= 255:
                         spec.setdefault(key, []).append([int(lo), int(hi)])
+                if not spec.get("shutter_open") and not spec.get("shutter_closed"):
+                    sets = [c for c in e.iter() if local(c.tag) == "ChannelSet"]
+                    funcs = [c for c in e.iter() if local(c.tag) == "ChannelFunction"]
+                    if not sets and len(funcs) == 1:
+                        fn = funcs[0]
+                        sub = " ".join((fn.get(k) or "") for k in ("subattribute", "name")).lower()
+                        f_val, t_val = _float_attr(fn, "from"), _float_attr(fn, "to")
+                        pf, pt = _float_attr(fn, "physfrom"), _float_attr(fn, "physto")
+                        lo_dmx, hi_dmx = fn.get("from_dmx"), fn.get("to_dmx")
+                        dmx_full = (lo_dmx is None or lo_dmx == "0") and (hi_dmx is None or hi_dmx == "255")
+                        if (f_val == 0.0 and t_val == 100.0 and pf is not None and pf > 0
+                                and (pt is None or pt > 0) and dmx_full
+                                and not any(w in sub for w in ("strob", "close", "pulse", "random"))):
+                            spec["shutter_open"] = [[0, 255]]
             else:
                 spec["unsupported"] = True
         if attr.upper() in ("PAN", "TILT"):

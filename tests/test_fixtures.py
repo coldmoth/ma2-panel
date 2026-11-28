@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from ma2panel.commands import load_config
-from ma2panel.fixtures import merge_fixtures, parse_export, save_config
+from ma2panel.commands import live_from_dmx, load_config
+from ma2panel.fixtures import merge_fixtures, parse_export, parse_fixture_type, save_config
 
 
 def test_parse_sample():
@@ -85,3 +85,183 @@ def test_export_reports_fixtures_without_id():
            '<Fixture index="5" name="L-4 WINDOW" channel_id="301"><FixtureType name="t"/></Fixture></MA>')
     skipped = []
     assert [f["id"] for f in parse_export(xml, skipped)] == [1] and skipped == ["L-4 WINDOW"]
+
+
+def test_parse_fixture_type_real_ma2_3963_five_hall_profiles_and_live_dmx():
+    """Real grandMA2 3.9.63.11 Export FixtureType XML structures from all 5 hall fixture types."""
+    artist_fl_1000 = """<?xml version="1.0" encoding="utf-8"?>
+    <MA xmlns="http://schemas.malighting.de/grandma2/xml/MA">
+      <FixtureType name="ARTIST_FL_1000" mode="RGB_CT">
+        <Modules><Module index="0">
+          <ChannelType attribute="DIM" coarse="1" fine="9"/>
+          <ChannelType attribute="COLORRGB1" coarse="2"/>
+          <ChannelType attribute="COLORRGB2" coarse="3"/>
+          <ChannelType attribute="COLORRGB3" coarse="4"/>
+          <ChannelType attribute="COLORRGB4" coarse="5"/>
+          <ChannelType attribute="COLORTEMPERATURE" coarse="6"/>
+          <ChannelType attribute="CTO" coarse="7"/>
+          <ChannelType attribute="SHUTTER" coarse="8">
+            <ChannelFunction from="0" to="100" physfrom="1" subattribute="SHUTTER"/>
+          </ChannelType>
+        </Module></Modules>
+        <Instances><Instance index="0" module_index="0" /></Instances>
+      </FixtureType>
+    </MA>"""
+
+    mini_b = """<?xml version="1.0" encoding="utf-8"?>
+    <MA xmlns="http://schemas.malighting.de/grandma2/xml/MA">
+      <FixtureType name="Mini-B" mode="Basic RGBW">
+        <Modules><Module index="0">
+          <ChannelType attribute="COLORRGB1" coarse="1"/>
+          <ChannelType attribute="COLORRGB2" coarse="2"/>
+          <ChannelType attribute="COLORRGB3" coarse="3"/>
+          <ChannelType attribute="COLORRGB4" coarse="4"/>
+          <ChannelType attribute="CTO" coarse="5"/>
+          <ChannelType attribute="SHUTTER" coarse="6">
+            <ChannelFunction from="0" to="100" subattribute="SHUTTER">
+              <ChannelSet name="closed" from_dmx="0" to_dmx="3"/>
+              <ChannelSet name="Strobe" from_dmx="4" to_dmx="103"/>
+              <ChannelSet name="open" from_dmx="104" to_dmx="107"/>
+              <ChannelSet name="open (2)" from_dmx="208" to_dmx="212"/>
+              <ChannelSet name="open (3)" from_dmx="252" to_dmx="255"/>
+            </ChannelFunction>
+          </ChannelType>
+          <ChannelType attribute="DIM" coarse="7" fine="8"/>
+          <ChannelType attribute="PAN" coarse="9" fine="10"/>
+          <ChannelType attribute="TILT" coarse="11" fine="12"/>
+          <ChannelType attribute="ZOOM" coarse="13"/>
+        </Module></Modules>
+        <Instances><Instance index="0" module_index="0" /></Instances>
+      </FixtureType>
+    </MA>"""
+
+    oxygen = """<?xml version="1.0" encoding="utf-8"?>
+    <MA xmlns="http://schemas.malighting.de/grandma2/xml/MA">
+      <FixtureType name="Oxygen" mode="Mode 1">
+        <Modules><Module index="0">
+          <ChannelType attribute="PAN" coarse="1" fine="2"/>
+          <ChannelType attribute="TILT" coarse="3" fine="4"/>
+          <ChannelType attribute="DIM" coarse="5" fine="6"/>
+          <ChannelType attribute="SHUTTER" coarse="7">
+            <ChannelFunction from="0" to="100" subattribute="SHUTTER">
+              <ChannelSet name="closed" from_dmx="0" to_dmx="7"/>
+              <ChannelSet name="closed (2)" from_dmx="8" to_dmx="15"/>
+              <ChannelSet name="open" from_dmx="16" to_dmx="31"/>
+              <ChannelSet name="Strobe" from_dmx="32" to_dmx="127"/>
+              <ChannelSet name="open (4)" from_dmx="200" to_dmx="220"/>
+              <ChannelSet name="open (5)" from_dmx="240" to_dmx="255"/>
+            </ChannelFunction>
+          </ChannelType>
+          <ChannelType attribute="COLORRGB1" coarse="8"/>
+          <ChannelType attribute="COLORRGB2" coarse="9"/>
+          <ChannelType attribute="COLORRGB3" coarse="10"/>
+          <ChannelType attribute="COLORRGB4" coarse="11"/>
+          <ChannelType attribute="COLORRGB5" coarse="12"/>
+          <ChannelType attribute="ZOOM" coarse="13"/>
+        </Module></Modules>
+        <Instances><Instance index="0" module_index="0" /></Instances>
+      </FixtureType>
+    </MA>"""
+
+    artist_fresnel = """<?xml version="1.0" encoding="utf-8"?>
+    <MA xmlns="http://schemas.malighting.de/grandma2/xml/MA">
+      <FixtureType name="ARTIST_FRESNEL" mode="RGB_CT">
+        <Modules><Module index="0">
+          <ChannelType attribute="DIM" coarse="1" fine="9"/>
+          <ChannelType attribute="COLORRGB1" coarse="2"/>
+          <ChannelType attribute="COLORRGB2" coarse="3"/>
+          <ChannelType attribute="COLORRGB3" coarse="4"/>
+          <ChannelType attribute="COLORRGB4" coarse="5"/>
+          <ChannelType attribute="COLORTEMPERATURE" coarse="6"/>
+          <ChannelType attribute="SHUTTER" coarse="8">
+            <ChannelFunction from="0" to="100" physfrom="1" physto="1"/>
+          </ChannelType>
+        </Module></Modules>
+        <Instances><Instance index="0" module_index="0" /></Instances>
+      </FixtureType>
+    </MA>"""
+
+    par_14x15 = """<?xml version="1.0" encoding="utf-8"?>
+    <MA xmlns="http://schemas.malighting.de/grandma2/xml/MA">
+      <FixtureType name="PAR 14X15 SLIM" mode="10 ch">
+        <Modules><Module index="0">
+          <ChannelType attribute="DIM" coarse="1"/>
+          <ChannelType attribute="COLORRGB1" coarse="2"/>
+          <ChannelType attribute="COLORRGB2" coarse="3"/>
+          <ChannelType attribute="COLORRGB3" coarse="4"/>
+          <ChannelType attribute="COLORRGB4" coarse="5"/>
+          <ChannelType attribute="COLORRGB5" coarse="6"/>
+          <ChannelType attribute="SHUTTER" coarse="8">
+            <ChannelFunction from="0" to="100" physfrom="1"/>
+          </ChannelType>
+        </Module></Modules>
+        <Instances><Instance index="0" module_index="0" /></Instances>
+      </FixtureType>
+    </MA>"""
+
+    dmx_map = {
+        "ARTIST_FL_1000": parse_fixture_type(artist_fl_1000),
+        "Mini-B": parse_fixture_type(mini_b),
+        "Oxygen": parse_fixture_type(oxygen),
+        "ARTIST_FRESNEL": parse_fixture_type(artist_fresnel),
+        "PAR 14X15 SLIM": parse_fixture_type(par_14x15),
+    }
+    for name, spec in dmx_map.items():
+        assert not spec.get("unsupported"), name
+        assert not spec.get("color_unsupported"), name
+        assert "dim" in spec and all(k in spec for k in ("r", "g", "b")), name
+
+    assert dmx_map["ARTIST_FL_1000"]["shutter_open"] == [[0, 255]]
+    assert dmx_map["ARTIST_FRESNEL"]["shutter_open"] == [[0, 255]]
+    assert dmx_map["PAR 14X15 SLIM"]["shutter_open"] == [[0, 255]]
+    assert dmx_map["Mini-B"]["shutter_open"] == [[104, 107], [208, 212], [252, 255]]
+    assert dmx_map["Mini-B"]["shutter_closed"] == [[0, 3]]
+    assert {"pos", "zoom", "strobe"} <= set(dmx_map["Mini-B"]["has"])
+    assert dmx_map["Oxygen"]["shutter_open"] == [[16, 31], [200, 220], [240, 255]]
+    assert dmx_map["Oxygen"]["shutter_closed"] == [[0, 7], [8, 15]]
+    assert {"pos", "zoom", "strobe"} <= set(dmx_map["Oxygen"]["has"])
+
+    fixtures = [
+        {"id": 1, "type": "ARTIST_FL_1000", "address": "1.001"},
+        {"id": 2, "type": "Mini-B", "address": "1.021"},
+        {"id": 3, "type": "Oxygen", "address": "1.041"},
+        {"id": 4, "type": "ARTIST_FRESNEL", "address": "1.061"},
+        {"id": 5, "type": "PAR 14X15 SLIM", "address": "1.081"},
+    ]
+    dmx = {
+        # 1: ARTIST_FL_1000 at 1 (dim=1, r=2, g=3, b=4, shutter=8)
+        1: 255, 2: 255, 3: 128, 4: 0, 8: 0,
+        # 2: Mini-B at 21 (r=1, g=2, b=3, shutter=6 -> open (2) = 210, dim=7)
+        21: 0, 22: 255, 23: 0, 26: 210, 27: 128,
+        # 3: Oxygen at 41 (dim=5, shutter=7 -> open (5) = 250, r=8, g=9, b=10)
+        45: 255, 47: 250, 48: 0, 49: 0, 50: 255,
+        # 4: ARTIST_FRESNEL at 61 (dim=1, r=2, g=3, b=4, shutter=8)
+        61: 51, 62: 255, 63: 255, 64: 255, 68: 128,
+        # 5: PAR 14X15 SLIM at 81 (dim=1, r=2, g=3, b=4, shutter=8)
+        81: 255, 82: 255, 83: 0, 84: 255, 88: 255,
+    }
+    live = live_from_dmx(fixtures, dmx, dmx_map)
+    assert live == {
+        1: {"dim": 100.0, "rgb": [100.0, 50.2, 0.0]},
+        2: {"dim": 50.2, "rgb": [0.0, 100.0, 0.0]},
+        3: {"dim": 100.0, "rgb": [0.0, 0.0, 100.0]},
+        4: {"dim": 20.0, "rgb": [100.0, 100.0, 100.0]},
+        5: {"dim": 100.0, "rgb": [100.0, 0.0, 100.0]},
+    }
+    # Closed (2) on Oxygen zeroes dim; strobe range drops fixture from live
+    assert live_from_dmx([fixtures[2]], {**dmx, 47: 10}, dmx_map)[3]["dim"] == 0
+    assert 3 not in live_from_dmx([fixtures[2]], {**dmx, 47: 80}, dmx_map)
+
+
+@pytest.mark.parametrize("fn_xml", [
+    '<ChannelFunction from="0" to="100" physfrom="1" physto="0"/>',
+    '<ChannelFunction from="0" to="100" physfrom="0" physto="1"/>',
+    '<ChannelFunction from="0" to="100" physfrom="1" subattribute="STROBE"/>',
+    '<ChannelFunction from="0" to="50" physfrom="1"/>',
+])
+def test_shutter_without_channelsets_stays_unknown_when_not_always_open(fn_xml):
+    xml = (f'<MA><Module><ChannelType attribute="DIM" coarse="1"/>'
+           f'<ChannelType attribute="SHUTTER" coarse="2">{fn_xml}</ChannelType></Module></MA>')
+    spec = parse_fixture_type(xml)
+    assert spec.get("shutter") == 2 and "shutter_open" not in spec
+    assert live_from_dmx([{"id": 1, "type": "T", "address": "1.1"}], {1: 255, 2: 255}, {"T": spec}) == {}
