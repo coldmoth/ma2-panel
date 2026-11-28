@@ -69,7 +69,7 @@ async function checkEngine(name) {
       const ready = mode === 'full'
         ? () => page.waitForFunction(() => connected() && state.mock === true)
         : () => page.waitForFunction(() => /Имитация.*подключено/.test(document.querySelector('#connection').textContent));
-      await page.goto(mode === 'full' ? fullURL : simpleURL);
+      await page.goto(mode === 'full' ? fullURL + '/index.html' : simpleURL);
       await ready();
       if (mode === 'full') {
         await page.getByRole('button', {name:'Сцены', exact:true}).first().click();

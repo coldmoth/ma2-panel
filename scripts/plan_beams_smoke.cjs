@@ -5,7 +5,7 @@ module.exports = async function(context, url, output, engine) {
   const page = await context.newPage();
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   try {
-    await page.goto(url);
+    await page.goto(url + '/index.html');
     await page.waitForFunction(()=>connected() && state.mock);
     // Browser-only state; no commands, no calibration or layout writes.
     await page.evaluate(()=>{

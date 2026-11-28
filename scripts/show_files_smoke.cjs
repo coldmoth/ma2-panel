@@ -28,7 +28,7 @@ async function check(engine) {
       for (const control of await teacher.locator('.simple-scene button').all()) assert(await control.isDisabled());
       await teacher.screenshot({path:path.join(output,engine+'-teacher-busy.png')});
     }
-    await page.goto(base);
+    await page.goto(base + '/index.html');
     await page.waitForFunction(() => connected());
     await page.evaluate(() => go('shows'));
     const card = page.locator('#show-files-card');
