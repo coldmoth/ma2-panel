@@ -21,6 +21,8 @@ const strings = {
   en: {
     hall: "Hall",
     fixtures: "Fixtures",
+    scenes: "Scenes",
+    control: "Control",
     nav: "Main navigation",
     clear: "Clear selection",
     done: "Done",
@@ -29,6 +31,8 @@ const strings = {
   ru: {
     hall: "Зал",
     fixtures: "Приборы",
+    scenes: "Сцены",
+    control: "Управление",
     nav: "Основные разделы",
     clear: "Снять выделение",
     done: "Готово",
@@ -135,6 +139,14 @@ async function check(locale, { width, height, touch, scale = 1 }) {
 
     if (side) {
       await sideDock.locator(".inspector").waitFor();
+      // Switching to Scenes in the right dock must preserve fixture selection with zero actions
+      await noActions(async () => {
+        await click(sideDock.locator(".dock-switcher-bar").getByRole("radio", { name: t.scenes, exact: true }));
+        await sideDock.locator(".hall-scenes-panel.side").waitFor();
+        await settled([9]);
+        await click(sideDock.locator(".dock-switcher-bar").getByRole("radio", { name: t.control, exact: true }));
+        await sideDock.locator(".inspector").waitFor();
+      });
       const handle = page.getByRole("separator");
       await noActions(async () => {
         const initial = Number(await handle.getAttribute("aria-valuenow"));

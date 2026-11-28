@@ -23,7 +23,7 @@ try {
 
   await page.goto(url.href);
   await settled();
-  await page.locator(".sidebar").getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
+  await page.locator(".global-bar").getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
   await page.getByRole("dialog").locator(".shortcut-slots select").nth(0).selectOption("s1");
   await page.keyboard.press("Escape");
   await button("Fixtures").click();

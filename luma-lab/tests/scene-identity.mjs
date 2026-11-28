@@ -30,7 +30,7 @@ try {
     return bridge.action(action);
   }, action);
   const slot = a.getByRole("dialog").locator(".shortcut-slots select").first();
-  const shortcuts = () => a.locator(".sidebar").getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
+  const shortcuts = () => a.locator(".global-bar").getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
   const close = () => a.keyboard.press("Escape");
 
   await Promise.all([a.goto(url.href), b.goto(url.href)]);

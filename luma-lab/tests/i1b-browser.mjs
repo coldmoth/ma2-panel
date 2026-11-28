@@ -178,7 +178,7 @@ try {
 
   // The dialog keeps focus and makes the Settings form inert to pointer input.
   // Dispatch the same change event to check the already mounted dialog updates.
-  await button(labels.ru.keys, page.locator(".sidebar")).click();
+  await button(labels.ru.keys, page.locator(".global-bar")).click();
   await text(labels.ru.keyHint, dialog);
   await page.locator("#luma-language").evaluate(select => {
     select.value = "en";

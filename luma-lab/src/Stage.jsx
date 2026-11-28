@@ -826,7 +826,8 @@ export default function Stage({
               const shownF = ghost?.id === f.id ? { ...f, ...ghost } : f;
               const [sx, sy] = p(shownF.x, shownF.y);
               const on = selection.includes(f.id);
-              const hit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
+              const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
+              const hit = editing ? rawHit : Math.min(22, rawHit);
               const headDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
               const angle =
                 fixtureAngle(shownF, kind, hall) +

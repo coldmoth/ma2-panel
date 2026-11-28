@@ -168,14 +168,10 @@ try {
  for(const [width,height] of [[1440,900],[1024,768]]){
   if(width===1024){const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});await cdp.detach();}
   await page.setViewportSize({width,height});await page.waitForTimeout(180);
-  for(const collapsed of width>1100?[false,true]:[false]){
-   if(collapsed)await page.getByRole('button',{name:'Свернуть навигацию',exact:true}).click();
-   const m=await page.evaluate(()=>({size:[innerWidth,innerHeight],overflow:document.documentElement.scrollHeight>innerHeight || document.documentElement.scrollWidth>innerWidth,
-    canvas:document.querySelector('.stage-viewport').getBoundingClientRect().toJSON(),inspector:document.querySelector('.layout-inspector').getBoundingClientRect().toJSON()}));
-   assert(!m.overflow,JSON.stringify(m));assert(m.inspector.x>m.canvas.x+m.canvas.width-2);assert(m.canvas.height>400);
-   await page.screenshot({path:new URL(`chromium-${width}${collapsed?'-collapsed':''}.png`,output).pathname});measures.push({...m,collapsed});
-   if(collapsed)await page.getByRole('button',{name:'Развернуть навигацию',exact:true}).click();
-  }
+  const m=await page.evaluate(()=>({size:[innerWidth,innerHeight],overflow:document.documentElement.scrollHeight>innerHeight || document.documentElement.scrollWidth>innerWidth,
+   canvas:document.querySelector('.stage-viewport').getBoundingClientRect().toJSON(),inspector:document.querySelector('.layout-inspector').getBoundingClientRect().toJSON()}));
+  assert(!m.overflow,JSON.stringify(m));assert(m.inspector.x>m.canvas.x+m.canvas.width-2);assert(m.canvas.height>400);
+  await page.screenshot({path:new URL(`chromium-${width}.png`,output).pathname});measures.push(m);
  }
  // Clear selection through a genuine empty-background click.
  await page.locator('.stage-viewport>svg').click({position:{x:8,y:8}});assert.equal(await page.locator('[data-fixture][aria-pressed="true"]').count(),0);

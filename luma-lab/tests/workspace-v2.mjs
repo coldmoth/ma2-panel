@@ -83,9 +83,10 @@ try {
  await page.locator('[data-fixture="9"]').click();await wait(b=>b.state.selected.join(',')==='9');
  results.push({test:'side dock switches between quick scenes and inspector without shifting model size'});
  const handle=page.getByRole('separator',{name:'Ширина инспектора'}),r=await handle.boundingBox();
+ const oldWidth=Number(await handle.getAttribute('aria-valuenow'));
  const oldJoy=(await page.locator('.joystick').boundingBox()).height,oldWheel=(await page.locator('.color-wheel').boundingBox()).width;
  await page.mouse.move(r.x+5,r.y+120);await page.mouse.down();await page.mouse.move(r.x-155,r.y+120,{steps:8});await page.mouse.up();
- const width=Number(await handle.getAttribute('aria-valuenow'));assert(width>=510&&width<=530);
+ const width=Number(await handle.getAttribute('aria-valuenow'));assert(width>=oldWidth+145&&width<=oldWidth+165);
  assert((await page.locator('.joystick').boundingBox()).height>oldJoy);
  assert((await page.locator('.color-wheel').boundingBox()).width>oldWheel);
  assert.equal(await page.evaluate(()=>Number(JSON.parse(localStorage.getItem('luma.inspectorWidth')))),width);

@@ -125,30 +125,25 @@ for (const engine of [chromium, webkit]) {
       assert((await page.locator("[data-beam], [data-bar-glow]").count()) > 0);
       await page.keyboard.press("Escape");
 
-      // Resize side dock and collapse sidebar
+      // Resize side dock (no left sidebar exists on desktop)
+      assert.equal(await page.locator(".sidebar").count(), 0);
       const handle = page.getByRole("separator", { name: "Ширина инспектора" });
       await handle.focus();
       await page.keyboard.press("End");
       await page.waitForTimeout(100);
       const wide = await metrics(page);
-      await page.getByRole("button", { name: "Свернуть навигацию", exact: true }).click();
-      await page.waitForTimeout(100);
-      const collapsed = await metrics(page);
-      assert(collapsed.geometry.height > wide.geometry.height + 30, "hall grows when navigation closes");
       await handle.focus();
       await page.keyboard.press("Home");
       await page.waitForTimeout(100);
       const narrow = await metrics(page);
-      assert(narrow.geometry.height > collapsed.geometry.height + 15, "hall grows when inspector narrows");
-      await page.getByRole("button", { name: "Развернуть навигацию", exact: true }).click();
+      assert(narrow.geometry.height > wide.geometry.height + 20, "hall grows when inspector narrows");
       await handle.focus();
       await page.keyboard.press("End");
-      for (let i = 0; i < 14; i++) await page.keyboard.press("ArrowRight");
+      for (let i = 0; i < 13; i++) await page.keyboard.press("ArrowRight");
       interactions.push({
         engine: engine.name(),
         view,
         wideInspector: wide.geometry,
-        collapsed: collapsed.geometry,
         narrowInspector: narrow.geometry,
       });
     }

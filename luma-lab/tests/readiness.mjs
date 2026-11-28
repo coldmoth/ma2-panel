@@ -45,7 +45,7 @@ try {
   await dimmer.waitFor();
   assert(await dimmer.isEnabled());
 
-  await page.locator(".sidebar").getByRole("button", { name: "Горячие клавиши", exact: true }).click();
+  await page.locator(".global-bar").getByRole("button", { name: "Горячие клавиши", exact: true }).click();
   await page.getByRole("dialog").locator(".shortcut-slots select").nth(0).selectOption("s1");
   await page.keyboard.press("Escape");
   const before = sent.length;

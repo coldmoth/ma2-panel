@@ -54,7 +54,8 @@ try {
       Object.keys(b.state.simulation).length === 20,
   );
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
-  await page.locator(".sidebar").getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
+  assert.equal(await page.locator(".sidebar").count(), 0);
+  await page.locator(".global-bar").getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
   await page.getByRole("dialog").locator(".shortcut-slots select").nth(1).selectOption("s2");
   await page.getByRole("dialog").locator(".shortcut-slots select").nth(2).selectOption("s3");
   await page.keyboard.press("Escape");
@@ -263,12 +264,14 @@ try {
   results.push("native connection and system settings");
   await page.setViewportSize({ width: 1440, height: 900 });
   await nav("Зал");
-  await click("Свернуть навигацию");
-  await page.reload();
-  await wait((b) => b.ready());
-  assert(await page.locator(".shell.collapsed").count());
-  await click("Развернуть навигацию");
-  results.push("sidebar persistence");
+  await page.locator('[data-fixture="9"]').click();
+  await wait((b) => b.state.selected.join(",") === "9");
+  await page.locator(".dock-switcher-bar").getByRole("radio", { name: "Сцены", exact: true }).click();
+  await page.locator(".inspector-dock.side .hall-scenes-panel.side").waitFor();
+  assert.deepEqual(await state((b) => b.state.selected), [9]);
+  await page.locator(".dock-switcher-bar").getByRole("radio", { name: "Управление", exact: true }).click();
+  await page.locator(".inspector-dock.side .inspector").waitFor();
+  results.push("dock Control/Scenes switcher preserves selection");
   await page.locator('[data-fixture="9"]').click();
   await wait((b) => b.state.selected.join(",") === "9");
   const beforeReconnect = sent.length;

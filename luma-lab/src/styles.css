@@ -466,10 +466,10 @@ kbd {
   background: rgba(12, 15, 24, 0.92);
   backdrop-filter: blur(16px);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
-  padding: 0 20px;
-  gap: 16px;
+  padding: 0 18px;
+  gap: 12px;
 }
 .connection-pill {
   display: inline-flex;
@@ -590,11 +590,19 @@ kbd {
 }
 .grandmaster .range-field {
   flex: 1;
+  min-width: 0;
   margin: 0;
 }
 .grandmaster .field-top {
   font-size: 11px;
   margin-bottom: 5px;
+  min-width: 0;
+}
+.grandmaster .field-top > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .grandmaster input[type="range"] {
   height: 4px;
@@ -3428,10 +3436,10 @@ input[type="range"]:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   width: auto;
   height: 34px;
-  padding: 0 13px;
+  padding: 0 11px;
   margin: 0;
   border-radius: 9px;
   border: 1px solid transparent;
@@ -3472,12 +3480,20 @@ input[type="range"]:disabled {
   border-color: rgba(255, 255, 255, 0.1);
 }
 .grandmaster {
-  width: 148px;
-  height: 38px;
-  padding: 4px 11px;
+  width: 146px;
+  height: 40px;
+  padding: 4px 10px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.grandmaster > svg {
+  flex: none;
+}
+.grandmaster .field-top {
+  font-size: 11px;
+  line-height: 1.15;
+  margin-bottom: 4px;
 }
 .blackout {
   height: 44px;
@@ -4484,7 +4500,7 @@ input[type="range"]:disabled {
   }
   .top-nav.main-nav button {
     height: 34px;
-    padding: 0 9px;
+    padding: 0 8px;
     gap: 5px;
     font-size: 12px;
   }
@@ -4497,12 +4513,13 @@ input[type="range"]:disabled {
     display: none;
   }
   .global-actions .undo-btn {
-    padding: 0 10px;
+    padding: 0 9px;
   }
   .global-actions .grandmaster {
-    width: 112px;
+    width: 126px;
     padding: 4px 8px;
     gap: 6px;
+    overflow: hidden;
   }
   .global-actions .blackout {
     min-width: 108px;
@@ -4631,6 +4648,7 @@ input[type="range"]:disabled {
 }
 @media (max-height: 520px) {
   .shell {
+    --global-bar-height: 52px;
     --bottom-nav-height: 48px;
   }
   .bottom-nav button {
