@@ -2,13 +2,15 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Button } from "@astryxdesign/core/Button";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import { clamp, inspectorLimits } from "./model.mjs";
 import { useStored } from "./ui.jsx";
 
 export function useInspectorSize() {
   const shell = useRef(null);
-  const [preferred, setPreferred] = useStored("inspectorWidth", 370);
+  const [preferred, setPreferred] = useStored("inspectorWidth", 380);
   const [geometry, setGeometry] = useState({
     side: true,
     viewport: 1440,
@@ -18,17 +20,14 @@ export function useInspectorSize() {
   useLayoutEffect(() => {
     const element = shell.current;
     if (!element) return undefined;
-    const sidebar = element.querySelector(".sidebar");
     const update = () => {
       const vw = element.clientWidth;
-      const sidebarWidth = sidebar ? sidebar.getBoundingClientRect().width : 0;
-      const limits = inspectorLimits(vw, sidebarWidth);
+      const limits = inspectorLimits(vw, 0);
       const side = vw >= 840 && limits.max >= 280;
       setGeometry({ side, viewport: vw, limits });
     };
     const observer = new ResizeObserver(update);
     observer.observe(element);
-    if (sidebar) observer.observe(sidebar);
     update();
     return () => {
       observer.disconnect();
@@ -36,7 +35,7 @@ export function useInspectorSize() {
   }, []);
 
   const { side, viewport, limits } = geometry;
-  const fallback = viewport < 1200 ? 350 : 376;
+  const fallback = viewport < 1200 ? 360 : 380;
   const width = clamp(Number.isFinite(preferred) ? preferred : fallback, limits.min, limits.max);
   return {
     shell,
@@ -115,6 +114,21 @@ export default function InspectorDock({
   const [sheetOpen, setSheetOpen] = useState(false);
   const count = selected.length;
   const hasSelection = count > 0;
+  const selectionKey = selected.map((f) => f.id).join(",");
+  const [sideTab, setSideTab] = useState(hasSelection ? "control" : "scenes");
+  const prevSelectionKey = useRef(selectionKey);
+
+  useEffect(() => {
+    if (selectionKey !== prevSelectionKey.current) {
+      prevSelectionKey.current = selectionKey;
+      setSideTab(hasSelection ? "control" : "scenes");
+    }
+  }, [selectionKey, hasSelection]);
+
+  useEffect(() => {
+    prevSelectionKey.current = selectionKey;
+    setSideTab(hasSelection ? "control" : "scenes");
+  }, [show]);
 
   useEffect(() => {
     if (!hasSelection || size.side) setSheetOpen(false);
@@ -122,14 +136,64 @@ export default function InspectorDock({
 
   if (size.side) {
     return (
-      <div className="inspector-dock side" data-mode={hasSelection ? "inspector" : "scenes"}>
+      <div
+        className="inspector-dock side"
+        data-mode={sideTab === "control" && hasSelection ? "inspector" : sideTab}
+      >
         <InspectorResizer size={size} />
+        <div className="dock-switcher-bar" inert={selectionEditing || undefined}>
+          <SegmentedControl
+            value={sideTab}
+            onChange={setSideTab}
+            label={t("inspector.panelMode")}
+            size="sm"
+            layout="fill"
+            className="dock-segmented"
+          >
+            <SegmentedControlItem
+              value="control"
+              label={t("inspector.tabControl")}
+              icon={<Icon name="sun" size={14} />}
+            />
+            <SegmentedControlItem
+              value="scenes"
+              label={t("nav.scenes")}
+              icon={<Icon name="scenes" size={14} />}
+            />
+          </SegmentedControl>
+          {sideTab === "scenes" && hasSelection && (
+            <button
+              type="button"
+              className="dock-selection-pill"
+              onClick={() => setSideTab("control")}
+            >
+              <span
+                className="capsule-dot"
+                style={{ background: primaryColor, boxShadow: `0 0 8px ${primaryColor}` }}
+              />
+              <span>{t("inspector.backToControl", { count })}</span>
+              <Icon name="arrow" size={13} />
+            </button>
+          )}
+        </div>
         <div
           className="inspector-body"
           id="fixture-inspector"
           inert={selectionEditing || undefined}
         >
-          {hasSelection ? renderInspector({ hideHeader: false }) : scenesPanel}
+          {sideTab === "scenes" ? (
+            scenesPanel
+          ) : hasSelection ? (
+            renderInspector({ hideHeader: false })
+          ) : (
+            <div className="dock-empty-control">
+              <div className="dock-empty-icon">
+                <Icon name="hall" size={24} />
+              </div>
+              <strong>{t("inspector.selectFixtures")}</strong>
+              <p>{t("inspector.emptySelectionHint")}</p>
+            </div>
+          )}
         </div>
       </div>
     );

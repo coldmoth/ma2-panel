@@ -774,8 +774,11 @@ export default function Inspector({
     <aside className="inspector">
       {!hideHeader && (
         <div className="inspect-title">
-          <div className="inspect-symbol">
-            <FixtureGlyph kind={kind} size={28} color={hex || "#c4b0ff"} />
+          <div
+            className="inspect-symbol"
+            style={{ "--symbol-glow": hex || "#b49cfa" }}
+          >
+            <FixtureGlyph kind={kind} size={26} color={hex || "#c4b0ff"} />
           </div>
           <div className="inspect-title-text">
             <h2>

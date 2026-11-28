@@ -2160,11 +2160,22 @@ export default function Settings({
             </section>
             <div className="settings-status">
               <span className="status-led" />
-              <div>
+              <div className="settings-status-copy">
                 <b>{t(mode === "mock" ? "settings.isolatedLab" : "shell.hallTrial")}</b>
-                <p>React 19 · Astryx 0.7.16 · ma2-panel v{bridgeVersion || __LUMA_HALL_VERSION__ || "3.4.0"}</p>
+                <p>LUMA · ma2-panel v{bridgeVersion || __LUMA_HALL_VERSION__ || "3.4.0"}</p>
               </div>
-              {mode === "mock" && <span>MOCK</span>}
+              <div className="settings-status-right">
+                <a
+                  className="settings-classic-link"
+                  href={`${LEGACY_BASE}/index.html`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t("shell.classic")}
+                  <Icon name="arrow" size={13} />
+                </a>
+                {mode === "mock" && <span className="settings-mode-badge">MOCK</span>}
+              </div>
             </div>
           </>
         ) : section === "system" ? (

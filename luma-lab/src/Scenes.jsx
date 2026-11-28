@@ -393,10 +393,10 @@ export function HallScenesPanel({
       <div className="hall-scenes-head">
         <div className="hall-scenes-title">
           <span className="hall-scenes-eyebrow">
-            {compact ? t("hall.scenesOneTap") : t("nav.scenes")}
+            {compact ? t("hall.scenesOneTap") : t("scenes.quick")}
           </span>
           {!compact && <Badge variant="neutral" label={String(scenes.length)} />}
-          {displayLive.length > 0 && (
+          {compact && displayLive.length > 0 && (
             <span className="hall-scenes-live-pill" role="status">
               <i className="live-pulse" aria-hidden="true" />
               <span>
@@ -421,6 +421,32 @@ export function HallScenesPanel({
           )
         )}
       </div>
+
+      {!compact && displayLive.length > 0 && (
+        <div className="hall-live-strip" role="status">
+          <div className="hall-live-strip-info">
+            <i className="live-pulse" aria-hidden="true" />
+            <span className="hall-live-strip-name">
+              {displayLive[0].label || t("scenes.unnamed", { index: scenes.indexOf(displayLive[0]) + 1 })}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="hall-live-stop-btn"
+            disabled={Boolean(offBlock || stopping.has(displayLive[0].id) || pending !== null)}
+            title={
+              errorMessage(offBlock, t) ??
+              t("scenes.stopName", {
+                name: displayLive[0].label || t("scenes.unnamed", { index: scenes.indexOf(displayLive[0]) + 1 }),
+              })
+            }
+            onClick={() => toggleScene(displayLive[0], true)}
+          >
+            <Icon name="stop" size={9} />
+            <span>{stopping.has(displayLive[0].id) ? t("scenes.stopping") : t("scenes.stopShort")}</span>
+          </button>
+        </div>
+      )}
 
       {!scenes.length ? (
         <div className="hall-scenes-empty">
@@ -465,15 +491,25 @@ export function HallScenesPanel({
                     </kbd>
                   )}
                 </div>
-                <span className="hall-scene-state">
-                  {isStopping
-                    ? t("scenes.stopping")
-                    : isPending
-                      ? t("scenes.pending")
-                      : isLive
-                        ? `● ${t("hall.sceneTapStop")}`
-                        : t("hall.sceneTapPlay")}
-                </span>
+                <div className="hall-scene-tile-bottom">
+                  {isLive || isStopping ? (
+                    <>
+                      <span className="hall-scene-state is-live">
+                        {isStopping ? t("scenes.stopping") : `● ${t("scenes.onAir")}`}
+                      </span>
+                      {!isStopping && (
+                        <span className="hall-scene-stop-tag">
+                          <Icon name="stop" size={8} />
+                          <span>{t("scenes.stopShort")}</span>
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="hall-scene-state">
+                      {isPending ? t("scenes.pending") : t("hall.sceneTapPlay")}
+                    </span>
+                  )}
+                </div>
               </button>
             );
           })}

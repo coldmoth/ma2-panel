@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { bridge } from "./client.mjs";
 import { Icon } from "./Icons.jsx";
 import { Action, Range, Modal, ErrorDetails, useStored } from "./ui.jsx";
@@ -43,8 +44,6 @@ export default function App() {
   const state = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot);
   const [page, setPage] = useState("hall");
   const [settingsTab, setSettingsTab] = useState("interface");
-  const [bridgeVersion, setBridgeVersion] = useState("");
-  const [collapsed, setCollapsed] = useStored("sidebarCollapsed", false);
   const [top, setTop] = useStored("topView", false);
   const [ids, setIds] = useStored("showIds", true);
   const [beams, setBeams] = useStored("showBeams", true);
@@ -79,18 +78,6 @@ export default function App() {
   useEffect(() => {
     bridge.connect();
     return () => bridge.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (__LUMA_HALL_VERSION__) return undefined;
-    const abort = new AbortController();
-    fetch("/api/diag", { signal: abort.signal, cache: "no-store" })
-      .then((res) => (res.ok ? res.json().catch(() => null) : null))
-      .then((data) => {
-        if (data?.version) setBridgeVersion(data.version);
-      })
-      .catch(() => {});
-    return () => abort.abort();
   }, []);
 
   function openSettings(tab = "interface") {
@@ -414,85 +401,25 @@ export default function App() {
   return (
     <div
       ref={inspectorSize.shell}
-      className={`shell ${collapsed ? "collapsed" : ""} ${hallTrial ? "hall-trial" : ""}`}
+      className={`shell ${hallTrial ? "hall-trial" : ""}`}
     >
-      {/* Minimal Desktop Sidebar (>= 960px, hidden on < 960px) */}
-      <aside className="sidebar" inert={!!draft}>
-        <div className="brand">
-          <div className="brand-mark">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M5 4v16h14 M10 4v11h9 M15 4v6h4"
-                stroke="currentColor"
-                strokeWidth="2.3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
-          {!collapsed && (
-            <div className="brand-copy">
-              <strong>
-                LUMA{!hallTrial && <span>LAB</span>}
-              </strong>
-            </div>
-          )}
-        </div>
-        <button
-          className="collapse-button"
-          aria-label={t(collapsed ? "nav.expand" : "nav.collapse")}
-          onClick={() => setCollapsed(!collapsed)}
-        >
-          <Icon name={collapsed ? "expand" : "collapse"} size={15} />
-        </button>
-        <nav className="main-nav" aria-label={t("nav.main")}>
-          {NAV.map((id) => {
-            const label = t(`nav.${id}`);
-            return (
-              <button
-                key={id}
-                title={collapsed ? label : undefined}
-                aria-label={label}
-                aria-current={page === id ? "page" : undefined}
-                className={page === id ? "active" : ""}
-                onClick={() => setPage(id)}
-              >
-                <Icon name={id} size={19} />
-                {!collapsed && <span>{label}</span>}
-                {!collapsed && page === id && <i />}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="sidebar-bottom">
-          <button
-            className="help-button"
-            title={t("common.shortcuts")}
-            aria-label={t("common.shortcuts")}
-            onClick={() => setModal("shortcuts")}
-          >
-            <Icon name="keyboard" size={17} />
-            {!collapsed && (
-              <>
-                {t("common.shortcuts")}
-                <kbd>?</kbd>
-              </>
-            )}
-          </button>
-          <div className="sidebar-meta">
-            <span className={`status-led ${ready ? "online" : ""}`} />
-            {!collapsed && (
-              <span className="sidebar-version-inline">
-                v{__LUMA_HALL_VERSION__ || bridgeVersion || "3.4"}
-              </span>
-            )}
-          </div>
-        </div>
-      </aside>
-
-      {/* Single Slim Top Bar (54px) */}
+      {/* Unified Studio Top Bar (56px, full-width, centered navigation on >= 960px) */}
       <header className="global-bar">
         <div className="global-left">
+          <div className="top-brand" aria-hidden="true">
+            <div className="brand-mark">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M5 4v16h14 M10 4v11h9 M15 4v6h4"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+            <strong className="top-brand-name">LUMA</strong>
+          </div>
           {!ready ? (
             <div className="connection-pill" role="status">
               <span className="status-led" />
@@ -514,6 +441,26 @@ export default function App() {
             <Action onClick={() => action({ a: "link_connect" })}>{t("shell.connectMa2")}</Action>
           )}
         </div>
+
+        {/* Desktop Centered Navigation Capsule (>= 960px, hidden on < 960px) */}
+        <nav className="top-nav main-nav" aria-label={t("nav.main")} inert={!!draft}>
+          {NAV.map((id) => {
+            const label = t(`nav.${id}`);
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-label={label}
+                aria-current={page === id ? "page" : undefined}
+                className={page === id ? "active" : ""}
+                onClick={() => setPage(id)}
+              >
+                <Icon name={id} size={16} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
         <div className="global-actions">
           {hlState !== "idle" && (
@@ -585,6 +532,15 @@ export default function App() {
             </span>
             <kbd>B</kbd>
           </button>
+          <IconButton
+            className="header-help-btn"
+            variant="ghost"
+            size="sm"
+            label={t("common.shortcuts")}
+            tooltip={t("common.shortcuts")}
+            icon={<span className="help-qmark" aria-hidden="true">?</span>}
+            onClick={() => setModal("shortcuts")}
+          />
         </div>
       </header>
 
