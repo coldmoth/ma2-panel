@@ -19,7 +19,8 @@ import {
   hexToHSV,
   clamp,
 } from "./model.mjs";
-const SWATCHES = [
+
+export const SWATCHES = [
   "#fff0d5",
   "#ffbd77",
   "#ff587d",
@@ -28,96 +29,433 @@ const SWATCHES = [
   "#39d8b5",
   "#ffffff",
 ];
-function DimmerControl({ state, values, selectionSerial, send }) {
+
+const RANGE_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+export function FatDimmerFader({
+  label,
+  value,
+  evidence = "unknown",
+  accentColor = "#b49cfa",
+  disabled = false,
+  onCommit,
+  keyboardBasis,
+}) {
   const { t } = useLanguage();
+  const [draft, setDraft] = useState(null);
+  const draftRef = useRef(null);
+  const dragging = useRef(false);
+  const keyBasis = useRef(null);
+
+  useEffect(() => {
+    if (!dragging.current) {
+      draftRef.current = null;
+      setDraft(null);
+    }
+  }, [value, disabled]);
+
+  const known = typeof value === "number";
+  const n = draft ?? (known ? value : 0);
+  const fillPct = draft !== null || known ? clamp(n, 0, 100) : 0;
+  const text =
+    draft !== null || known
+      ? `${t("shell.number", { value: Math.round(n) })}%`
+      : value === "mixed"
+        ? t("common.mixed")
+        : "—";
+
+  const commit = (basis = null) => {
+    dragging.current = false;
+    const target = draftRef.current;
+    draftRef.current = null;
+    setDraft(null);
+    if (target !== null && !disabled) {
+      onCommit(target, basis);
+    }
+  };
+
+  function pctFromPointer(e) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width) return n;
+    return Math.round(clamp(((e.clientX - rect.left) / rect.width) * 100, 0, 100));
+  }
+
+  return (
+    <div
+      className={`fat-fader-track ${disabled ? "disabled" : ""} ${!known && draft === null ? "unknown" : ""}`}
+      style={{ "--fader-color": accentColor || "#b49cfa" }}
+    >
+      <div className="fat-fader-fill" style={{ width: `${fillPct}%` }} />
+      <div className="fat-fader-content">
+        <span className="fat-fader-label">{label}</span>
+        <span className="field-value-group">
+          <output className="dimmer-readout">{text}</output>
+          <EvidenceDot evidence={evidence} />
+        </span>
+      </div>
+      <input
+        className="fat-fader-input"
+        aria-label={label}
+        type="range"
+        min={0}
+        max={100}
+        step={1}
+        value={n}
+        aria-valuetext={known || draft !== null || value === "mixed" ? text : t("common.unknownValue")}
+        data-unknown={!known && draft === null}
+        disabled={disabled}
+        onPointerDown={(e) => {
+          if (disabled) return;
+          if (e.pointerType !== "touch" && e.button !== 0) return;
+          e.preventDefault();
+          e.currentTarget.focus({ preventScroll: true });
+          keyBasis.current = null;
+          dragging.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const next = pctFromPointer(e);
+          draftRef.current = next;
+          setDraft(next);
+        }}
+        onPointerMove={(e) => {
+          if (!dragging.current || disabled) return;
+          const next = pctFromPointer(e);
+          draftRef.current = next;
+          setDraft(next);
+        }}
+        onPointerUp={(e) => {
+          if (!dragging.current) return;
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+          commit();
+        }}
+        onPointerCancel={() => {
+          dragging.current = false;
+          draftRef.current = null;
+          setDraft(null);
+        }}
+        onChange={(e) => {
+          const next = Number(e.target.value);
+          draftRef.current = next;
+          setDraft(next);
+        }}
+        onKeyDown={(e) => {
+          if (!keyboardBasis || !RANGE_KEYS.has(e.key)) return;
+          const basis = keyboardBasis();
+          if (!dragging.current && basis !== null && keyBasis.current === null && !e.repeat) {
+            keyBasis.current = basis;
+          }
+          if (dragging.current || basis === null || keyBasis.current !== basis) {
+            e.preventDefault();
+          }
+        }}
+        onKeyUp={(e) => {
+          if (!RANGE_KEYS.has(e.key) || (keyboardBasis && dragging.current)) return;
+          const basis = keyBasis.current;
+          keyBasis.current = null;
+          if (!keyboardBasis || (basis !== null && keyboardBasis() === basis)) {
+            commit(basis);
+          } else {
+            draftRef.current = null;
+            setDraft(null);
+          }
+        }}
+        onBlur={() => {
+          dragging.current = false;
+          keyBasis.current = null;
+          draftRef.current = null;
+          setDraft(null);
+        }}
+      />
+    </div>
+  );
+}
+
+function useDimmerState(state, values, selectionSerial, send) {
   const current = currentDimmer(state);
   const count = dimmerSupportCount(state);
   const total = state.selected.length;
   const disabled = state.selecting || count !== total || !bridge.ready("dim");
   const roundedValues = values.map((v) => (typeof v.dim === "number" ? Math.round(v.dim) : null));
   const knownRounded = roundedValues.filter((v) => v !== null);
-  const shownDim = current === "mixed"
-    ? "mixed"
-    : typeof current === "number"
-      ? Math.round(current)
-      : knownRounded.length === 0
-        ? null
-        : new Set(knownRounded).size > 1 || knownRounded.length !== values.length
-          ? "mixed"
-          : knownRounded[0];
+  const shownDim =
+    current === "mixed"
+      ? "mixed"
+      : typeof current === "number"
+        ? Math.round(current)
+        : knownRounded.length === 0
+          ? null
+          : new Set(knownRounded).size > 1 || knownRounded.length !== values.length
+            ? "mixed"
+            : knownRounded[0];
   const sliderValue = typeof shownDim === "number" ? shownDim : shownDim === "mixed" ? "mixed" : null;
-  const evidence = typeof current === "number" || current === "mixed"
-    ? "confirmed"
-    : values.some((v) => v.quality.dim === "pending")
-      ? "pending"
-      : values.some((v) => v.quality.dim === "unconfirmed")
-        ? "unconfirmed"
-        : shownDim !== null
-          ? "last"
-          : "unknown";
+  const evidence =
+    typeof current === "number" || current === "mixed"
+      ? "confirmed"
+      : values.some((v) => v.quality.dim === "pending")
+        ? "pending"
+        : values.some((v) => v.quality.dim === "unconfirmed")
+          ? "unconfirmed"
+          : shownDim !== null
+            ? "last"
+            : "unknown";
 
   function apply(value, basis = null) {
     const latest = bridge.state;
-    if (bridge.selectionSerial !== selectionSerial || latest.selecting ||
-        !latest.selected.length || dimmerSupportCount(latest) !== latest.selected.length ||
-        !bridge.ready("dim")) return;
-    send({ a: "dim", v: value },
-      basis === null ? undefined : () => currentDimmer(bridge.state) === basis);
+    if (
+      bridge.selectionSerial !== selectionSerial ||
+      latest.selecting ||
+      !latest.selected.length ||
+      dimmerSupportCount(latest) !== latest.selected.length ||
+      !bridge.ready("dim")
+    ) {
+      return;
+    }
+    send(
+      { a: "dim", v: value },
+      basis === null ? undefined : () => currentDimmer(bridge.state) === basis,
+    );
   }
 
+  function keyboardBasis() {
+    return typeof current === "number" &&
+      bridge.selectionSerial === selectionSerial &&
+      currentDimmer(bridge.state) === current
+      ? current
+      : null;
+  }
+
+  return { count, total, disabled, shownDim, sliderValue, evidence, apply, keyboardBasis };
+}
+
+function DimmerControl({ state, values, selectionSerial, send, accentColor }) {
+  const { t } = useLanguage();
+  const dim = useDimmerState(state, values, selectionSerial, send);
+
   return (
-    <section className="dimmer-control" aria-label={t("tool.dim")}
-      title={errorMessage(bridge.blockReason("dim"), t)}>
-      <div className="field-top dimmer-head">
-        <span>{t("tool.dim")}</span>
-        <span className="field-value-group">
-          <output className="dimmer-readout">
-            {shownDim === "mixed" ? t("common.mixed")
-              : shownDim === null ? "—" : `${shownDim}%`}
-          </output>
-          <EvidenceDot evidence={evidence} />
-        </span>
-      </div>
-      {count !== total && (
-        <p className="capability-note">{t("inspector.dimUnavailable", { count, total })}</p>
+    <section
+      className="dimmer-control"
+      aria-label={t("tool.dim")}
+      title={errorMessage(bridge.blockReason("dim"), t)}
+    >
+      {dim.count !== dim.total && (
+        <p className="capability-note">{t("inspector.dimUnavailable", { count: dim.count, total: dim.total })}</p>
       )}
-      <Range label={t("tool.dim")} value={sliderValue} disabled={disabled}
-        showCaption={false}
-        keyboardBasis={() => typeof current === "number" &&
-          bridge.selectionSerial === selectionSerial && currentDimmer(bridge.state) === current
-          ? current : null}
-        onCommit={(value, basis) => apply(Math.round(value), basis)} />
+      <FatDimmerFader
+        label={t("tool.dim")}
+        value={dim.sliderValue}
+        evidence={dim.evidence}
+        accentColor={accentColor}
+        disabled={dim.disabled}
+        keyboardBasis={dim.keyboardBasis}
+        onCommit={(value, basis) => dim.apply(Math.round(value), basis)}
+      />
       <ButtonGroup
         className="dimmer-presets"
         label={t("inspector.dimPresets")}
         size="sm"
-        isDisabled={disabled}
+        isDisabled={dim.disabled}
       >
         {[0, 25, 50, 75, 100].map((preset) => (
           <Button
             key={preset}
             label={`${preset}%`}
-            variant={shownDim === preset ? "primary" : "secondary"}
+            variant={dim.shownDim === preset ? "primary" : "secondary"}
             size="sm"
-            isDisabled={disabled}
-            aria-pressed={shownDim === preset}
-            onClick={() => apply(preset)}
+            isDisabled={dim.disabled}
+            aria-pressed={dim.shownDim === preset}
+            onClick={() => dim.apply(preset)}
           />
         ))}
       </ButtonGroup>
     </section>
   );
 }
+
+export function TactileCapsule({
+  state,
+  selected,
+  groupLabel,
+  isMatchedGroup,
+  tools,
+  fade,
+  selectionEditing,
+  onClear,
+  onCreateGroup,
+  onExpand,
+  inert = false,
+}) {
+  const { t } = useLanguage();
+  const values = selected.map((f) => displayValues(state, f.id));
+  const editingSelection = useRef(selectionEditing);
+  editingSelection.current = selectionEditing;
+
+  function send(a, validate) {
+    if (editingSelection.current) return Promise.resolve(false);
+    return bridge
+      .control(a, validate)
+      .then(() => true)
+      .catch((e) => {
+        bridge.report(e);
+        return false;
+      });
+  }
+
+  const common = (key) =>
+    selected.length > 0 &&
+    selected.every((f) => supports(f, key, state.config)) &&
+    !selected.some((f) => (state.status?.no_attr?.[key] || []).includes(f.type));
+
+  const allowed = (key, action = key) => !state.selecting && common(key) && bridge.ready(action);
+  const rgb = commonValue(values, "rgb");
+  const hex = Array.isArray(rgb) ? rgbToHex(rgb) : null;
+  const primaryColor = hex || "#b49cfa";
+  const hasPos = tools.pos !== false && common("pos");
+  const dim = useDimmerState(state, values, bridge.selectionSerial, send);
+  const title =
+    selected.length === 1
+      ? selected[0].label
+      : groupLabel || t("common.selectedCount", { count: selected.length });
+
+  const applyColor = (c) => {
+    if (!allowed("color")) return;
+    const [r, g, b] = hexToRGB(c);
+    send({ a: "color", r, g, b, fade });
+  };
+
+  return (
+    <div className="tactile-capsule" inert={inert || undefined}>
+      <div className="capsule-head">
+        <div className="capsule-identity">
+          <span
+            className="capsule-dot"
+            style={{ background: primaryColor, boxShadow: `0 0 10px ${primaryColor}` }}
+          />
+          <strong className="capsule-title" title={title}>
+            {title}
+          </strong>
+          <span className="capsule-count">{t("inspector.countShort", { count: selected.length })}</span>
+        </div>
+        <div className="capsule-actions">
+          {!isMatchedGroup && onCreateGroup && (
+            <button
+              type="button"
+              className="capsule-btn"
+              disabled={!bridge.ready("group_save") || selectionEditing}
+              onClick={onCreateGroup}
+            >
+              {t("hall.addGroupShort")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="capsule-btn capsule-expand"
+            disabled={selectionEditing}
+            onClick={onExpand}
+          >
+            <span>{t(hasPos ? "inspector.morePos" : "inspector.moreColor")}</span>
+            <Icon name="chevronUp" size={13} />
+          </button>
+          <button
+            type="button"
+            className="unselect capsule-clear"
+            aria-label={t("common.clearSelection")}
+            title={t("common.clearSelection")}
+            disabled={selectionEditing}
+            onClick={onClear}
+          >
+            <Icon name="close" size={15} />
+          </button>
+        </div>
+      </div>
+
+      {tools.dim !== false && (
+        <section
+          className="dimmer-control capsule-dimmer"
+          aria-label={t("tool.dim")}
+          title={errorMessage(bridge.blockReason("dim"), t)}
+        >
+          {dim.count !== dim.total && (
+            <p className="capability-note compact">
+              {t("inspector.dimUnavailable", { count: dim.count, total: dim.total })}
+            </p>
+          )}
+          <FatDimmerFader
+            label={t("tool.dim")}
+            value={dim.sliderValue}
+            evidence={dim.evidence}
+            accentColor={primaryColor}
+            disabled={dim.disabled}
+            keyboardBasis={dim.keyboardBasis}
+            onCommit={(value, basis) => dim.apply(Math.round(value), basis)}
+          />
+        </section>
+      )}
+
+      <div className="capsule-bottom-row">
+        {tools.color !== false && common("color") ? (
+          <div className="capsule-swatches" role="group" aria-label={t("tool.color")}>
+            {SWATCHES.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={t("common.colorValue", { color: c })}
+                disabled={!allowed("color")}
+                style={{ "--swatch": c }}
+                className={hex === c ? "selected" : ""}
+                onClick={() => applyColor(c)}
+              />
+            ))}
+          </div>
+        ) : (
+          <span className="capsule-color-muted">{t("inspector.colorUnavailable")}</span>
+        )}
+        {tools.dim !== false && (
+          <div className="capsule-quick-dim">
+            <button
+              type="button"
+              className={`capsule-dim-btn ${dim.shownDim === 0 ? "active" : ""}`}
+              disabled={dim.disabled}
+              onClick={() => dim.apply(0)}
+            >
+              0%
+            </button>
+            <button
+              type="button"
+              className={`capsule-dim-btn ${dim.shownDim === 100 ? "active" : ""}`}
+              disabled={dim.disabled}
+              onClick={() => dim.apply(100)}
+            >
+              100%
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ColorControl({ value, disabled, send, fade, evidence, title }) {
   const { t } = useLanguage();
-  const [draft, setDraft] = useState(value || "#aa87ff"),
-    [recent, setRecent] = useStored("recentColors", []),
-    [saved, setSaved] = useStored("savedColors", []);
+  const [draft, setDraft] = useState(value || "#aa87ff");
+  const [recent, setRecent] = useStored("recentColors", []);
+  const [saved, setSaved] = useStored("savedColors", []);
   const [mode, setMode] = useState("RGB");
   const dragging = useRef(false);
+
   useEffect(() => {
     if (value) setDraft(value);
   }, [value]);
+
   const apply = (c) => {
     if (!/^#[0-9a-f]{6}$/i.test(c)) return;
     setDraft(c);
@@ -125,18 +463,21 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
     send({ a: "color", r, g, b, fade });
     setRecent((v) => [c, ...v.filter((x) => x !== c)].slice(0, 7));
   };
-  const hsv = hexToHSV(/^#[0-9a-f]{6}$/i.test(draft) ? draft : "#aa87ff"),
-    rgb = hexToRGB(/^#[0-9a-f]{6}$/i.test(draft) ? draft : "#aa87ff");
+
+  const hsv = hexToHSV(/^#[0-9a-f]{6}$/i.test(draft) ? draft : "#aa87ff");
+  const rgb = hexToRGB(/^#[0-9a-f]{6}$/i.test(draft) ? draft : "#aa87ff");
+
   function wheel(e, commit = false) {
-    const r = e.currentTarget.getBoundingClientRect(),
-      x = e.clientX - r.left - r.width / 2,
-      y = e.clientY - r.top - r.height / 2,
-      h = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360,
-      s = clamp((Math.hypot(x, y) / (r.width / 2)) * 100),
-      c = hsvToHex(h, s, 100);
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left - r.width / 2;
+    const y = e.clientY - r.top - r.height / 2;
+    const h = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+    const s = clamp((Math.hypot(x, y) / (r.width / 2)) * 100);
+    const c = hsvToHex(h, s, 100);
     setDraft(c);
     if (commit) apply(c);
   }
+
   return (
     <section className="color-control" title={title}>
       <div className="field-top">
@@ -150,6 +491,7 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
         {SWATCHES.map((c) => (
           <button
             key={c}
+            type="button"
             aria-label={t("common.colorValue", { color: c })}
             disabled={disabled}
             style={{ "--swatch": c }}
@@ -208,11 +550,10 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
             </button>
           </form>
           <button
+            type="button"
             className="text-button"
             disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
-            onClick={() =>
-              setSaved((v) => [...new Set([...v, draft])].slice(-14))
-            }
+            onClick={() => setSaved((v) => [...new Set([...v, draft])].slice(-14))}
           >
             {t("inspector.saveColor")}
           </button>
@@ -223,44 +564,32 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
           {t("inspector.exactValues")} <span>{mode} / HSV</span>
         </summary>
         <div className="segments">
-          <button
-            className={mode === "RGB" ? "active" : ""}
-            onClick={() => setMode("RGB")}
-          >
+          <button type="button" className={mode === "RGB" ? "active" : ""} onClick={() => setMode("RGB")}>
             RGB
           </button>
-          <button
-            className={mode === "HSV" ? "active" : ""}
-            onClick={() => setMode("HSV")}
-          >
+          <button type="button" className={mode === "HSV" ? "active" : ""} onClick={() => setMode("HSV")}>
             HSV
           </button>
         </div>
         <div className="color-numbers">
-          {(mode === "RGB" ? ["R", "G", "B"] : ["H", "S", "V"]).map(
-            (name, i) => (
-              <label key={name}>
-                {name}
-                <input
-                  aria-label={name}
-                  type="number"
-                  min="0"
-                  max={mode === "HSV" && i === 0 ? 359 : 100}
-                  value={(mode === "RGB" ? rgb : hsv)[i]}
-                  disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
-                  onChange={(e) => {
-                    const v = [...(mode === "RGB" ? rgb : hsv)];
-                    v[i] = clamp(
-                      Number(e.target.value),
-                      0,
-                      mode === "HSV" && i === 0 ? 359 : 100,
-                    );
-                    setDraft(mode === "RGB" ? rgbToHex(v) : hsvToHex(...v));
-                  }}
-                />
-              </label>
-            ),
-          )}
+          {(mode === "RGB" ? ["R", "G", "B"] : ["H", "S", "V"]).map((name, i) => (
+            <label key={name}>
+              {name}
+              <input
+                aria-label={name}
+                type="number"
+                min="0"
+                max={mode === "HSV" && i === 0 ? 359 : 100}
+                value={(mode === "RGB" ? rgb : hsv)[i]}
+                disabled={disabled || !/^#[0-9a-f]{6}$/i.test(draft)}
+                onChange={(e) => {
+                  const v = [...(mode === "RGB" ? rgb : hsv)];
+                  v[i] = clamp(Number(e.target.value), 0, mode === "HSV" && i === 0 ? 359 : 100);
+                  setDraft(mode === "RGB" ? rgbToHex(v) : hsvToHex(...v));
+                }}
+              />
+            </label>
+          ))}
         </div>
         <Action disabled={disabled} onClick={() => apply(draft)}>
           {t("common.apply")}
@@ -279,6 +608,7 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
                 {list.map((c) => (
                   <button
                     key={c}
+                    type="button"
                     style={{ "--swatch": c }}
                     aria-label={`${name}: ${c}`}
                     disabled={disabled}
@@ -293,18 +623,21 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
     </section>
   );
 }
+
 export function Joystick({ disabled, step, send, identity }) {
   const { t } = useLanguage();
-  const vector = useRef([0, 0]),
-    timer = useRef(null),
-    pending = useRef(false),
-    [knob, setKnob] = useState([0, 0]);
+  const vector = useRef([0, 0]);
+  const timer = useRef(null);
+  const pending = useRef(false);
+  const [knob, setKnob] = useState([0, 0]);
+
   function stop() {
     clearInterval(timer.current);
     timer.current = null;
     vector.current = [0, 0];
     setKnob([0, 0]);
   }
+
   useEffect(() => {
     stop();
     window.addEventListener("blur", stop);
@@ -318,13 +651,15 @@ export function Joystick({ disabled, step, send, identity }) {
       document.removeEventListener("visibilitychange", vis);
     };
   }, [identity, disabled]);
+
   function update(e) {
-    const r = e.currentTarget.getBoundingClientRect(),
-      x = clamp((e.clientX - r.left - r.width / 2) / (r.width / 2), -1, 1),
-      y = clamp((r.top + r.height / 2 - e.clientY) / (r.height / 2), -1, 1);
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = clamp((e.clientX - r.left - r.width / 2) / (r.width / 2), -1, 1);
+    const y = clamp((r.top + r.height / 2 - e.clientY) / (r.height / 2), -1, 1);
     vector.current = [x, y];
-    setKnob([x * r.width * .32, -y * r.height * .32]);
+    setKnob([x * r.width * 0.32, -y * r.height * 0.32]);
   }
+
   return (
     <div
       className={`joystick ${disabled ? "disabled" : ""}`}
@@ -336,8 +671,8 @@ export function Joystick({ disabled, step, send, identity }) {
         e.currentTarget.setPointerCapture(e.pointerId);
         timer.current = setInterval(async () => {
           if (disabled || pending.current) return;
-          const [x, y] = vector.current,
-            curve = (n) => (Math.abs(n) < 0.08 ? 0 : Math.sign(n) * n * n);
+          const [x, y] = vector.current;
+          const curve = (n) => (Math.abs(n) < 0.08 ? 0 : Math.sign(n) * n * n);
           if (!curve(x) && !curve(y)) return;
           pending.current = true;
           try {
@@ -364,15 +699,13 @@ export function Joystick({ disabled, step, send, identity }) {
       <span className="axis-h" />
       <span className="axis-v" />
       <span className="joystick-label">PAN / TILT</span>
-      <span
-        className="joystick-knob"
-        style={{ transform: `translate(${knob[0]}px,${knob[1]}px)` }}
-      >
+      <span className="joystick-knob" style={{ transform: `translate(${knob[0]}px,${knob[1]}px)` }}>
         <Icon name="move" size={17} />
       </span>
     </div>
   );
 }
+
 export default function Inspector({
   selectionEditing,
   state,
@@ -382,86 +715,134 @@ export default function Inspector({
   tools,
   visuals,
   groupLabel,
+  isMatchedGroup = false,
   fade,
   setFade,
+  onClear,
+  onCreateGroup,
+  hideHeader = false,
 }) {
   const { t } = useLanguage();
-  const values = selected.map(f => displayValues(state, f.id));
-  const f = selected[0],
-    common = (key) =>
-      selected.length > 0 &&
-      selected.every((f) => supports(f, key, state.config)) &&
-      !selected.some((f) =>
-        (state.status?.no_attr?.[key] || []).includes(f.type),
-      );
+  const values = selected.map((f) => displayValues(state, f.id));
+  const f = selected[0];
+  const common = (key) =>
+    selected.length > 0 &&
+    selected.every((item) => supports(item, key, state.config)) &&
+    !selected.some((item) => (state.status?.no_attr?.[key] || []).includes(item.type));
+
   const editingSelection = useRef(selectionEditing);
   editingSelection.current = selectionEditing;
+
   function send(a, validate) {
     if (editingSelection.current) return Promise.resolve(false);
-    return bridge.control(a, validate).then(() => true).catch((e) => {
-      bridge.report(e);
-      return false;
-    });
+    return bridge
+      .control(a, validate)
+      .then(() => true)
+      .catch((e) => {
+        bridge.report(e);
+        return false;
+      });
   }
-  const val = (key) => commonValue(values, key),
-    rgb = val("rgb"),
-    hex = Array.isArray(rgb) ? rgbToHex(rgb) : null,
-    kind = visuals[f.id] || fixtureKind(f),
-    fresh = values.every((v) => v.source === "readback"),
-    headerEvidence = fresh
-      ? "confirmed"
-      : values.some((v) => v.source === "pending")
-        ? "pending"
-        : values.some((v) => v.source === "last")
-          ? "last"
-          : "unknown",
-    source = fresh
-      ? t("inspector.sourceFresh")
-      : values.some((v) => v.source === "pending")
-        ? t("inspector.sourcePending")
-        : values.some((v) => v.source === "last") ? t("inspector.sourceLast")
+
+  const val = (key) => commonValue(values, key);
+  const rgb = val("rgb");
+  const hex = Array.isArray(rgb) ? rgbToHex(rgb) : null;
+  const kind = visuals[f.id] || fixtureKind(f);
+  const fresh = values.every((v) => v.source === "readback");
+  const headerEvidence = fresh
+    ? "confirmed"
+    : values.some((v) => v.source === "pending")
+      ? "pending"
+      : values.some((v) => v.source === "last")
+        ? "last"
+        : "unknown";
+  const source = fresh
+    ? t("inspector.sourceFresh")
+    : values.some((v) => v.source === "pending")
+      ? t("inspector.sourcePending")
+      : values.some((v) => v.source === "last")
+        ? t("inspector.sourceLast")
         : t("inspector.sourceUnknown");
   const allowed = (key, action = key) => !state.selecting && common(key) && bridge.ready(action);
   const shownAngle = (key) => {
-    const v = val(key),
-      spec = state.config?.attrs?.[key];
-    return typeof v === "number" && spec
-      ? spec.min + (v / 100) * (spec.max - spec.min)
-      : v;
+    const v = val(key);
+    const spec = state.config?.attrs?.[key];
+    return typeof v === "number" && spec ? spec.min + (v / 100) * (spec.max - spec.min) : v;
   };
+
   return (
     <aside className="inspector">
-      <div className="inspect-title">
-        <div className="inspect-symbol">
-          <FixtureGlyph kind={kind} size={32} />
+      {!hideHeader && (
+        <div className="inspect-title">
+          <div className="inspect-symbol">
+            <FixtureGlyph kind={kind} size={28} color={hex || "#c4b0ff"} />
+          </div>
+          <div className="inspect-title-text">
+            <h2>
+              {selected.length === 1
+                ? f.label
+                : groupLabel || t("shell.fixtureCount", { count: selected.length })}
+            </h2>
+            <p>
+              {selected.length === 1
+                ? `ID ${String(f.id).padStart(2, "0")} · ${f.type}`
+                : t("inspector.sharedControls", { count: selected.length })}
+            </p>
+          </div>
+          <div className="inspect-header-actions">
+            <EvidenceDot evidence={headerEvidence} label={source} className="inspect-status-dot" />
+            {!isMatchedGroup && onCreateGroup && (
+              <button
+                type="button"
+                className="inspect-group-btn"
+                disabled={!bridge.ready("group_save") || selectionEditing}
+                onClick={onCreateGroup}
+              >
+                {t("hall.addGroupShort")}
+              </button>
+            )}
+            {onClear && (
+              <button
+                type="button"
+                className="unselect inspect-clear-btn"
+                aria-label={t("common.clearSelection")}
+                title={t("common.clearSelection")}
+                disabled={selectionEditing}
+                onClick={onClear}
+              >
+                <Icon name="close" size={15} />
+              </button>
+            )}
+          </div>
         </div>
-        <div>
-          <h2>
-            {selected.length === 1
-              ? f.label
-              : groupLabel || t("shell.fixtureCount", { count: selected.length })}
-          </h2>
-          <p>
-            {selected.length === 1
-              ? `ID ${String(f.id).padStart(2, "0")} · ${f.type}`
-              : t("inspector.sharedControls", { count: selected.length })}
-          </p>
-        </div>
-        <EvidenceDot evidence={headerEvidence} label={source} className="inspect-status-dot" />
-      </div>
+      )}
       {bridge.blockReason("dim") && (
-        <p className="capability-note" role="status">{errorMessage(bridge.blockReason("dim"), t)}</p>
+        <p className="capability-note" role="status">
+          {errorMessage(bridge.blockReason("dim"), t)}
+        </p>
       )}
       <div className="inspect-controls">
         {tools.dim !== false && (
-          <DimmerControl key={bridge.selectionSerial} selectionSerial={bridge.selectionSerial}
-            state={state} values={values} send={send} />
+          <DimmerControl
+            key={bridge.selectionSerial}
+            selectionSerial={bridge.selectionSerial}
+            state={state}
+            values={values}
+            send={send}
+            accentColor={hex || "#b49cfa"}
+          />
         )}
         {tools.color !== false &&
           (common("color") ? (
             <ColorControl
               value={hex}
-              evidence={values.every(v=>v.quality.rgb === "confirmed") ? "confirmed" : values.some(v=>v.quality.rgb === "pending") ? "pending" : "last"}
+              evidence={
+                values.every((v) => v.quality.rgb === "confirmed")
+                  ? "confirmed"
+                  : values.some((v) => v.quality.rgb === "pending")
+                    ? "pending"
+                    : "last"
+              }
               disabled={!allowed("color")}
               title={errorMessage(bridge.blockReason("color"), t)}
               send={send}
@@ -474,7 +855,10 @@ export default function Inspector({
           <section className="movement" title={errorMessage(bridge.blockReason("jog"), t)}>
             <div className="field-top">
               <span>{t("inspector.position")}</span>
-              <span className="value-muted">{step}{t("inspector.degreesPerStep")}</span>
+              <span className="value-muted">
+                {step}
+                {t("inspector.degreesPerStep")}
+              </span>
             </div>
             <Joystick
               disabled={!allowed("pos", "jog")}
@@ -488,11 +872,7 @@ export default function Inspector({
                 [0.5, t("inspector.normal")],
                 [2, t("inspector.coarse")],
               ].map(([v, label]) => (
-                <button
-                  key={v}
-                  className={v === step ? "active" : ""}
-                  onClick={() => setStep(v)}
-                >
+                <button type="button" key={v} className={v === step ? "active" : ""} onClick={() => setStep(v)}>
                   {label}
                 </button>
               ))}
@@ -504,7 +884,17 @@ export default function Inspector({
                   key={key}
                   label={key === "pan" ? "Pan" : "Tilt"}
                   value={shownAngle(key)}
-                  evidence={values.every(v=>v.quality[key] === "confirmed") ? "confirmed" : values.some(v=>v.quality[key] === "pending") ? "pending" : values.some(v=>v.quality[key] === "unconfirmed") ? "unconfirmed" : val(key) === null ? "unknown" : "last"}
+                  evidence={
+                    values.every((v) => v.quality[key] === "confirmed")
+                      ? "confirmed"
+                      : values.some((v) => v.quality[key] === "pending")
+                        ? "pending"
+                        : values.some((v) => v.quality[key] === "unconfirmed")
+                          ? "unconfirmed"
+                          : val(key) === null
+                            ? "unknown"
+                            : "last"
+                  }
                   min={spec.min}
                   max={spec.max}
                   step={0.1}
@@ -526,9 +916,7 @@ export default function Inspector({
                   max="5"
                   step="0.01"
                   value={step}
-                  onChange={(e) =>
-                    setStep(clamp(Number(e.target.value) || 0.15, 0.01, 5))
-                  }
+                  onChange={(e) => setStep(clamp(Number(e.target.value) || 0.15, 0.01, 5))}
                 />
               </label>
               <p>{t("inspector.invertHelp")}</p>
@@ -537,6 +925,7 @@ export default function Inspector({
                   <span>ID {head.id}</span>
                   {["pan", "tilt"].map((axis) => (
                     <button
+                      type="button"
                       disabled={!bridge.ready("fixture_flag")}
                       key={axis}
                       aria-pressed={!!head[`flip_${axis}`]}
@@ -560,18 +949,23 @@ export default function Inspector({
           </section>
         )}
         {["zoom", "focus", "strobe"]
-          .filter(
-            (key) =>
-              tools[key] !== false &&
-              common(key) &&
-              (key === "strobe" || common("pos")),
-          )
+          .filter((key) => tools[key] !== false && common(key) && (key === "strobe" || common("pos")))
           .map((key) => (
             <Range
               key={key}
               label={t(`tool.${key}`)}
               value={val(key)}
-              evidence={values.every(v=>v.quality[key] === "confirmed") ? "confirmed" : values.some(v=>v.quality[key] === "pending") ? "pending" : values.some(v=>v.quality[key] === "unconfirmed") ? "unconfirmed" : val(key) === null ? "unknown" : "last"}
+              evidence={
+                values.every((v) => v.quality[key] === "confirmed")
+                  ? "confirmed"
+                  : values.some((v) => v.quality[key] === "pending")
+                    ? "pending"
+                    : values.some((v) => v.quality[key] === "unconfirmed")
+                      ? "unconfirmed"
+                      : val(key) === null
+                        ? "unknown"
+                        : "last"
+              }
               disabled={!allowed(key)}
               title={errorMessage(bridge.blockReason(key), t)}
               onCommit={(v) => send({ a: key, v })}

@@ -3,18 +3,26 @@ import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { bridge } from "./client.mjs";
 import { Icon } from "./Icons.jsx";
 import { Action, Range, Modal, ErrorDetails, useStored } from "./ui.jsx";
-import FixturesWorkspace, { GroupEditor, groupColor, groupIcon, selectionGroups, availableGroupIds } from "./FixturesWorkspace.jsx";
+import FixturesWorkspace, {
+  GroupEditor,
+  groupColor,
+  groupIcon,
+  isLocal,
+  selectionGroups,
+  availableGroupIds,
+} from "./FixturesWorkspace.jsx";
 import Stage from "./Stage.jsx";
 import LayoutWorkspace from "./LayoutWorkspace.jsx";
-import Inspector from "./Inspector.jsx";
+import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
-import Scenes, { LiveSceneBar, RecordSceneModal, SceneCards } from "./Scenes.jsx";
+import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
 import Settings, { LegacyFrame } from "./Settings.jsx";
 import OnboardingWizard from "./OnboardingWizard.jsx";
 import useHotkeys from "./useHotkeys.jsx";
-import { FIXTURE_KINDS, fixtureKind } from "./model.mjs";
+import { commonValue, displayValues, rgbToHex } from "./model.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
+
 const NAV = ["hall", "fixtures", "scenes", "layout", "settings"];
 const PAGE_SUBTITLE = {
   fixtures: "shell.subtitleFixtures",
@@ -22,46 +30,57 @@ const PAGE_SUBTITLE = {
   layout: "shell.subtitleLayout",
   settings: "shell.subtitleSettings",
 };
+
+function sameIds(a, b) {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((id) => setA.has(id));
+}
+
 export default function App() {
   const { t } = useLanguage();
   const inspectorSize = useInspectorSize();
-  const state = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot),
-    [page, setPage] = useState("hall"),
-    [settingsTab, setSettingsTab] = useState("interface"),
-    [bridgeVersion, setBridgeVersion] = useState(""),
-    [collapsed, setCollapsed] = useStored("sidebarCollapsed", false),
-    [top, setTop] = useStored("topView", false),
-    [ids, setIds] = useStored("showIds", true),
-    [beams, setBeams] = useStored("showBeams", true),
-    [tools, setTools] = useStored("tools", {}),
-    [step, setStep] = useStored("moveStep", 0.15),
-    [fade, setFade] = useStored("colorFade", 0),
-    [visualSettings, setVisualSettings] = useStored("visualOverrides", {}),
-    [shortcutSettings, setShortcutSettings] = useStored("sceneShortcuts", {}),
-    [modal, setModal] = useState(null),
-    [armed, setArmed] = useState(false),
-    [groupLabel, setGroupLabel] = useState(""),
-    [groupEditor, setGroupEditor] = useState(null),
-    [editorPlan, setEditorPlan] = useState(null),
-    [planNotice, setPlanNotice] = useState(null),
-    [quickScenes, setQuickScenes] = useState(false),
-    [hallDraft, setHallDraft] = useState(null),
-    [undoing, setUndoing] = useState(false),
-    [releasingHighlight, setReleasingHighlight] = useState(false),
-    [clearingBlackout, setClearingBlackout] = useState(false),
-    [wizardOpen, setWizardOpen] = useState(() => {
-      try {
-        return new URLSearchParams(window.location.search).get("setup") === "1";
-      } catch {
-        return false;
-      }
-    }),
-    [wizardDismissed, setWizardDismissed] = useState(false);
-  const selectedGroup = useRef(null), announcedPlan = useRef(null), autoWizardChecked = useRef(false);
+  const state = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot);
+  const [page, setPage] = useState("hall");
+  const [settingsTab, setSettingsTab] = useState("interface");
+  const [bridgeVersion, setBridgeVersion] = useState("");
+  const [collapsed, setCollapsed] = useStored("sidebarCollapsed", false);
+  const [top, setTop] = useStored("topView", false);
+  const [ids, setIds] = useStored("showIds", true);
+  const [beams, setBeams] = useStored("showBeams", true);
+  const [tools, setTools] = useStored("tools", {});
+  const [step, setStep] = useStored("moveStep", 0.15);
+  const [fade, setFade] = useStored("colorFade", 0);
+  const [visualSettings, setVisualSettings] = useStored("visualOverrides", {});
+  const [shortcutSettings, setShortcutSettings] = useStored("sceneShortcuts", {});
+  const [modal, setModal] = useState(null);
+  const [armed, setArmed] = useState(false);
+  const [groupLabel, setGroupLabel] = useState("");
+  const [groupEditor, setGroupEditor] = useState(null);
+  const [editorPlan, setEditorPlan] = useState(null);
+  const [planNotice, setPlanNotice] = useState(null);
+  const [hallDraft, setHallDraft] = useState(null);
+  const [undoing, setUndoing] = useState(false);
+  const [releasingHighlight, setReleasingHighlight] = useState(false);
+  const [clearingBlackout, setClearingBlackout] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("setup") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [wizardDismissed, setWizardDismissed] = useState(false);
+
+  const selectedGroup = useRef(null);
+  const announcedPlan = useRef(null);
+  const autoWizardChecked = useRef(false);
+
   useEffect(() => {
     bridge.connect();
     return () => bridge.disconnect();
   }, []);
+
   useEffect(() => {
     if (__LUMA_HALL_VERSION__) return undefined;
     const abort = new AbortController();
@@ -73,10 +92,12 @@ export default function App() {
       .catch(() => {});
     return () => abort.abort();
   }, []);
+
   function openSettings(tab = "interface") {
     setSettingsTab(tab);
     setPage("settings");
   }
+
   useEffect(() => {
     if (wizardOpen || wizardDismissed || autoWizardChecked.current) return;
     if (!state.status) return;
@@ -84,8 +105,8 @@ export default function App() {
       autoWizardChecked.current = true;
       return;
     }
-    const isLocal = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
-    if (!isLocal) {
+    const isLocalHost = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
+    if (!isLocalHost) {
       autoWizardChecked.current = true;
       return;
     }
@@ -100,38 +121,50 @@ export default function App() {
       })
       .catch(() => {});
   }, [state.status, wizardOpen, wizardDismissed]);
-  const config = state.config,
-    fixtures = config?.fixtures || [],
-    groups = config?.groups || [],
-    show = config?.show || "unknown",
-    visuals = visualSettings[show] || {},
-    scenes = config?.scenes || [],
-    assignments = Array.isArray(shortcutSettings?.[show]) ? shortcutSettings[show] : [],
-    slots = assignments.map((saved) => saved && scenes.find((scene) =>
-      scene.identity && scene.identity === saved.identity && scene.id === saved.id && scene.exec === saved.exec)),
-    invalidSlots = assignments.map((saved, i) => Boolean(saved && !slots[i])),
-    slotIds = slots.map((scene) => scene?.id),
-    selectionBlock = bridge.blockReason("select_fixtures"),
-    ready = !selectionBlock;
+
+  const config = state.config;
+  const fixtures = config?.fixtures || [];
+  const availableFixtureIds = fixtures.filter((f) => !f.missing).map((f) => f.id);
+  const show = config?.show || "unknown";
+  const visuals = visualSettings[show] || {};
+  const scenes = config?.scenes || [];
+  const assignments = Array.isArray(shortcutSettings?.[show]) ? shortcutSettings[show] : [];
+  const slots = assignments.map(
+    (saved) =>
+      saved &&
+      scenes.find(
+        (scene) =>
+          scene.identity &&
+          scene.identity === saved.identity &&
+          scene.id === saved.id &&
+          scene.exec === saved.exec,
+      ),
+  );
+  const invalidSlots = assignments.map((saved, i) => Boolean(saved && !slots[i]));
+  const slotIds = slots.map((scene) => scene?.id);
+  const selectionBlock = bridge.blockReason("select_fixtures");
+  const ready = !selectionBlock;
   const hallGroups = selectionGroups(config, t);
   const draft = hallDraft?.context === bridge.context ? hallDraft : null;
-  const draftIds = draft?.ids.filter(id => fixtures.some(f => f.id === id && !f.missing));
+  const draftIds = draft?.ids.filter((id) => fixtures.some((f) => f.id === id && !f.missing));
+
   useEffect(() => {
     if (hallDraft && !draft) setHallDraft(null);
   }, [hallDraft, draft]);
+
   const editorReady = editorPlan === show;
   useEffect(() => {
     selectedGroup.current = null;
     setGroupLabel("");
     setGroupEditor(null);
     setEditorPlan(null);
-    setQuickScenes(false);
-    setModal(value => ["recordScene", "sceneEditor", "preparation"].includes(value) ? null : value);
+    setModal((value) => (["recordScene", "sceneEditor", "preparation"].includes(value) ? null : value));
   }, [show]);
 
   const protectPlan = page === "layout" || !!groupEditor;
   const hallTrial = state.status?.hall_trial === true;
   const canProtect = state.connected && (state.status?.mock === true || hallTrial) && !!config;
+
   useEffect(() => {
     if (!protectPlan) {
       setEditorPlan(null);
@@ -139,40 +172,59 @@ export default function App() {
     }
     if (!canProtect) return;
     let current = true;
-    bridge.action({ a: "plan_editing", active: true }).then(() => {
-      if (current) setEditorPlan(show);
-    }).catch(error => {
-      if (current) bridge.report(error);
-    });
+    bridge
+      .action({ a: "plan_editing", active: true })
+      .then(() => {
+        if (current) setEditorPlan(show);
+      })
+      .catch((error) => {
+        if (current) bridge.report(error);
+      });
     return () => {
       current = false;
-      if (bridge.state.connected) bridge.action({ a: "plan_editing", active: false }).catch(error => bridge.report(error));
+      if (bridge.state.connected) {
+        bridge.action({ a: "plan_editing", active: false }).catch((error) => bridge.report(error));
+      }
     };
   }, [protectPlan, canProtect, show]);
 
   const planSelection = state.status?.plan_selection;
   useEffect(() => {
-    if (planSelection?.state !== "loaded" || planSelection.name !== config?.show ||
-        planSelection.revision === announcedPlan.current) return;
+    if (
+      planSelection?.state !== "loaded" ||
+      planSelection.name !== config?.show ||
+      planSelection.revision === announcedPlan.current
+    )
+      return;
     announcedPlan.current = planSelection.revision;
     setPlanNotice({ name: planSelection.name, revision: planSelection.revision });
   }, [planSelection, config?.show]);
+
   useEffect(() => {
     if (!planNotice) return;
     const timer = setTimeout(() => setPlanNotice(null), 4500);
     return () => clearTimeout(timer);
   }, [planNotice]);
+
   useEffect(() => {
     const chosen = selectedGroup.current;
     if (!chosen || !config) return;
-    const group = hallGroups.find(g => g.id === chosen.id);
-    if (!group || JSON.stringify(group.fixtures || []) !== chosen.members ||
-        String(availableGroupIds(group, fixtures)) !== String(chosen.ids)) {
+    const group = hallGroups.find((g) => g.id === chosen.id);
+    if (
+      !group ||
+      JSON.stringify(group.fixtures || []) !== chosen.members ||
+      String(availableGroupIds(group, fixtures)) !== String(chosen.ids)
+    ) {
       selectedGroup.current = null;
       setGroupLabel("");
-      if (String(bridge.state.selected) === String(chosen.ids) && !bridge.state.selecting) bridge.forgetSelection();
-    } else setGroupLabel(group.label);
+      if (String(bridge.state.selected) === String(chosen.ids) && !bridge.state.selecting) {
+        bridge.forgetSelection();
+      }
+    } else {
+      setGroupLabel(group.label);
+    }
   }, [config]);
+
   useHotkeys({
     state,
     step,
@@ -183,9 +235,17 @@ export default function App() {
     enabled: !wizardOpen && page !== "settings" && page !== "layout",
     movementEnabled: tools.pos !== false,
   });
+
   function action(a) {
     return bridge.action(a).catch((e) => bridge.report(e));
   }
+
+  function clearSelection() {
+    selectedGroup.current = null;
+    setGroupLabel("");
+    bridge.select([]).catch((e) => bridge.report(e));
+  }
+
   function select(id, shift) {
     selectedGroup.current = null;
     setGroupLabel("");
@@ -196,25 +256,31 @@ export default function App() {
       : [id];
     bridge.select(next).catch((e) => bridge.report(e));
   }
+
   function selectGroup(group) {
     if (page !== "hall" && page !== "fixtures") setPage("hall");
     return applySelection(availableGroupIds(group, fixtures), group);
   }
-  async function applySelection(ids, group, { confirm = false } = {}) {
+
+  async function applySelection(nextIds, group, { confirm = false } = {}) {
     const context = bridge.context;
     try {
-      await bridge.select(ids, { confirm });
-      if (bridge.context !== context || String(bridge.state.selected) !== String(ids)) return false;
-      const current = group && selectionGroups(bridge.state.config, t).find(g => g.id === group.id);
+      await bridge.select(nextIds, { confirm });
+      if (bridge.context !== context || String(bridge.state.selected) !== String(nextIds)) return false;
+      const current = group && selectionGroups(bridge.state.config, t).find((g) => g.id === group.id);
       const members = JSON.stringify(group?.fixtures || []);
-      if (group && (!current || JSON.stringify(current.fixtures || []) !== members ||
-          String(availableGroupIds(current, bridge.state.config.fixtures)) !== String(ids))) {
+      if (
+        group &&
+        (!current ||
+          JSON.stringify(current.fixtures || []) !== members ||
+          String(availableGroupIds(current, bridge.state.config.fixtures)) !== String(nextIds))
+      ) {
         selectedGroup.current = null;
         setGroupLabel("");
         bridge.forgetSelection();
         return false;
       }
-      selectedGroup.current = current ? { id: current.id, members, ids } : null;
+      selectedGroup.current = current ? { id: current.id, members, ids: nextIds } : null;
       setGroupLabel(current?.label || "");
       return true;
     } catch (error) {
@@ -222,31 +288,37 @@ export default function App() {
       return false;
     }
   }
+
   function toggleHallFixture(id, shift) {
     if (!draft) return select(id, shift);
-    if (bridge.state.selecting || !fixtures.some(f => f.id === id && !f.missing)) return;
-    setHallDraft(current => current && ({
-      ...current,
-      ids: current.ids.includes(id) ? current.ids.filter(i => i !== id) : [...current.ids, id],
-    }));
+    if (bridge.state.selecting || !fixtures.some((f) => f.id === id && !f.missing)) return;
+    setHallDraft(
+      (current) =>
+        current && {
+          ...current,
+          ids: current.ids.includes(id) ? current.ids.filter((i) => i !== id) : [...current.ids, id],
+        },
+    );
   }
-  const allCounts = Object.fromEntries(
-    FIXTURE_KINDS.map((k) => [
-      k,
-      fixtures.filter((f) => (visuals[f.id] || fixtureKind(f)) === k).length,
-    ]),
-  );
-  const phase = state.status?.blackout?.phase,
-    blackoutUnknown = phase && !["idle", "active"].includes(phase),
-    blackoutActive = phase === "active",
-    blackoutBlock = bridge.blockReason("blackout"),
-    blackoutClearBlock = bridge.blockReason("blackout_clear"),
-    masterBlock = bridge.blockReason("master"),
-    undoBlock = bridge.blockReason("undo"),
-    highlightOffBlock = bridge.blockReason("highlight_off");
-  const hl = state.status?.highlight || { state: "idle", target: null, reason: "", zone: [], release_token: null };
+
+  const phase = state.status?.blackout?.phase;
+  const blackoutUnknown = phase && !["idle", "active"].includes(phase);
+  const blackoutActive = phase === "active";
+  const blackoutBlock = bridge.blockReason("blackout");
+  const blackoutClearBlock = bridge.blockReason("blackout_clear");
+  const masterBlock = bridge.blockReason("master");
+  const undoBlock = bridge.blockReason("undo");
+  const highlightOffBlock = bridge.blockReason("highlight_off");
+  const hl = state.status?.highlight || {
+    state: "idle",
+    target: null,
+    reason: "",
+    zone: [],
+    release_token: null,
+  };
   const hlState = hl.state || "idle";
   const hlFixture = hl.target != null ? fixtures.find((f) => f.id === hl.target) : null;
+
   async function turnOffHighlight(releaseToken = undefined) {
     if (releasingHighlight || highlightOffBlock) return;
     setReleasingHighlight(true);
@@ -260,6 +332,7 @@ export default function App() {
       setReleasingHighlight(false);
     }
   }
+
   async function clearUnknownBlackout() {
     if (clearingBlackout || blackoutClearBlock) return;
     setClearingBlackout(true);
@@ -272,8 +345,12 @@ export default function App() {
       setClearingBlackout(false);
     }
   }
+
   const actionHistory = Array.isArray(state.actionHistory) ? state.actionHistory : [];
-  const latestUndo = [...actionHistory].reverse().find((entry) => entry && entry.undo && !entry.done && entry.undo_state !== "in_progress") || null;
+  const latestUndo =
+    [...actionHistory]
+      .reverse()
+      .find((entry) => entry && entry.undo && !entry.done && entry.undo_state !== "in_progress") || null;
   const lastHistoryEntry = actionHistory.length ? actionHistory[actionHistory.length - 1] : null;
   const undoDisabled = undoing || !!undoBlock || !latestUndo || !!draft;
   const undoTitle = undoBlock
@@ -283,6 +360,7 @@ export default function App() {
       : lastHistoryEntry?.reason
         ? t("shell.undoUnavailableReason", { reason: lastHistoryEntry.reason })
         : t("shell.undoEmpty");
+
   async function runUndo() {
     if (undoDisabled || !latestUndo) return;
     setUndoing(true);
@@ -294,25 +372,55 @@ export default function App() {
       setUndoing(false);
     }
   }
+
   const planIssue = ["show_mismatch", "show_unbound"].includes(selectionBlock?.code);
   const deskShow = state.status?.readiness?.show?.name;
-  const showLabel = t(deskShow ? "shell.show" : "shell.showPending", { deskShow, planShow: config?.show || "—" });
+  const showMatched = Boolean(deskShow && config?.show && deskShow === config.show);
+  const showLabel = t(deskShow ? "shell.show" : "shell.showPending", {
+    deskShow,
+    planShow: config?.show || "—",
+  });
+  const headerShowText = showMatched ? config.show : showLabel;
   const planDecision = planSelection?.state === "operator" ? planSelection : null;
   const planMessage = errorMessage(planDecision || selectionBlock, t);
   const canCreatePlan = planDecision?.code === "plan_missing" && !protectPlan && !bridge.blockReason("show_open_plan");
+
   const inspectorWorkspace = page === "hall" || page === "fixtures";
-  const inspected = fixtures.filter(f => state.selected.includes(f.id));
-  const inspectorGroup = groupLabel === null ? t("shell.allFixtures") : groupLabel?.kind ? t(`kind.${groupLabel.kind}`) : groupLabel;
-  const masterEvidence = state.masterEvidence || {quality:"unknown"};
+  const inspected = fixtures.filter((f) => state.selected.includes(f.id));
+  const matchedGroup =
+    state.selected.length > 0
+      ? hallGroups.find((g) => {
+          const gIds = availableGroupIds(g, fixtures);
+          return gIds.length > 0 && sameIds(gIds, state.selected);
+        }) || null
+      : null;
+  const allSelected = availableFixtureIds.length > 0 && sameIds(availableFixtureIds, state.selected);
+  const inspectorGroup =
+    groupLabel === null
+      ? t("shell.allFixtures")
+      : groupLabel?.kind
+        ? t(`kind.${groupLabel.kind}`)
+        : groupLabel || matchedGroup?.label || "";
+  const masterEvidence = state.masterEvidence || { quality: "unknown" };
+
+  const inspectedValues = inspected.map((f) => displayValues(state, f.id));
+  const commonRgb = commonValue(inspectedValues, "rgb");
+  const primaryColor = Array.isArray(commonRgb) ? rgbToHex(commonRgb) : "#b49cfa";
+
+  const openCreateGroupFromSelection = () => {
+    setGroupEditor({ mode: "create", ids: [...state.selected] });
+  };
+
   return (
     <div
       ref={inspectorSize.shell}
       className={`shell ${collapsed ? "collapsed" : ""} ${hallTrial ? "hall-trial" : ""}`}
     >
+      {/* Minimal Desktop Sidebar (>= 960px, hidden on < 960px) */}
       <aside className="sidebar" inert={!!draft}>
         <div className="brand">
           <div className="brand-mark">
-            <svg width="25" height="25" viewBox="0 0 24 24" fill="none">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
               <path
                 d="M5 4v16h14 M10 4v11h9 M15 4v6h4"
                 stroke="currentColor"
@@ -323,11 +431,10 @@ export default function App() {
             </svg>
           </div>
           {!collapsed && (
-            <div>
+            <div className="brand-copy">
               <strong>
                 LUMA{!hallTrial && <span>LAB</span>}
               </strong>
-              <small>{t("shell.lightingControl")}</small>
             </div>
           )}
         </div>
@@ -341,97 +448,22 @@ export default function App() {
         <nav className="main-nav" aria-label={t("nav.main")}>
           {NAV.map((id) => {
             const label = t(`nav.${id}`);
-            return <button
-              key={id}
-              title={collapsed ? label : undefined}
-              aria-label={label}
-              aria-current={page === id ? "page" : undefined}
-              className={page === id ? "active" : ""}
-              onClick={() => {
-                setPage(id);
-              }}
-            >
-              <Icon name={id} />
-              {!collapsed && <span>{label}</span>}
-              {!collapsed && page === id && <i />}
-            </button>
+            return (
+              <button
+                key={id}
+                title={collapsed ? label : undefined}
+                aria-label={label}
+                aria-current={page === id ? "page" : undefined}
+                className={page === id ? "active" : ""}
+                onClick={() => setPage(id)}
+              >
+                <Icon name={id} size={19} />
+                {!collapsed && <span>{label}</span>}
+                {!collapsed && page === id && <i />}
+              </button>
+            );
           })}
         </nav>
-        {!collapsed && page !== "fixtures" && (
-          <div className="sidebar-groups">
-            <div className="nav-caption">
-              {t("shell.groups")}
-              <button
-                aria-label={t("shell.createGroup")}
-                disabled={!bridge.ready("group_save") || !state.selected.length}
-                onClick={() => setGroupEditor({mode:"create",ids:[...state.selected]})}
-              >
-                <Icon name="plus" size={14} />
-              </button>
-            </div>
-            <button
-              className={
-                state.selected.length === fixtures.length && fixtures.length
-                  ? "selected"
-                  : ""
-              }
-              onClick={() => {
-                selectedGroup.current = null;
-                setGroupLabel(null);
-                bridge
-                  .select(fixtures.filter((f) => !f.missing).map((f) => f.id))
-                  .catch((e) => bridge.report(e));
-              }}
-              disabled={!fixtures.length}
-            >
-              <span className="group-square" style={{ "--group": "#b09be8" }} />
-              {t("shell.allFixtures")}<small aria-label={t("shell.fixtureCount", { count: fixtures.length })}>{t("shell.number", { value: fixtures.length })}</small>
-            </button>
-            {groups.map((group, i) => (
-              <button
-                key={group.id}
-                disabled={!group.fixtures?.length}
-                className={
-                  groupLabel === group.label && state.selected.length
-                    ? "selected"
-                    : ""
-                }
-                onClick={() => selectGroup(group)}
-              >
-                {group.icon ? <span style={{color:groupColor(group)}}><Icon name={groupIcon(group)} size={14}/></span> : <span className="group-square" style={{"--group":group.color || ["#9e8cef","#e287c5","#d6bb8e","#7ab7b0"][i % 4]}}/>}
-                <span>{group.label}</span>
-                <small>{t("shell.number", { value: group.fixtures?.length || 0 })}</small>
-              </button>
-            ))}
-            <div className="auto-caption">{t("shell.byType")}</div>
-            {Object.entries(allCounts)
-              .filter(([, n]) => n > 0)
-              .map(([kind, n]) => (
-                <button
-                  key={kind}
-                  onClick={() => {
-                    selectedGroup.current = null;
-                    setGroupLabel({ kind });
-                    bridge
-                      .select(
-                        fixtures
-                          .filter(
-                            (f) =>
-                              (visuals[f.id] || fixtureKind(f)) === kind &&
-                              !f.missing,
-                          )
-                          .map((f) => f.id),
-                      )
-                      .catch((e) => bridge.report(e));
-                  }}
-                >
-                  <span className="group-square outline" />
-                  {t(`kind.${kind}`)}
-                  <small>{t("shell.number", { value: n })}</small>
-                </button>
-              ))}
-          </div>
-        )}
         <div className="sidebar-bottom">
           <button
             className="help-button"
@@ -439,52 +471,62 @@ export default function App() {
             aria-label={t("common.shortcuts")}
             onClick={() => setModal("shortcuts")}
           >
-            <Icon name="keyboard" />
+            <Icon name="keyboard" size={17} />
             {!collapsed && (
               <>
-                {t("common.shortcuts")}<kbd>?</kbd>
+                {t("common.shortcuts")}
+                <kbd>?</kbd>
               </>
             )}
           </button>
-          <div className="lab-badge">
-            <span className="status-led" />
+          <div className="sidebar-meta">
+            <span className={`status-led ${ready ? "online" : ""}`} />
             {!collapsed && (
-              <>
-                <b>{t(hallTrial ? "shell.hallTrial" : "shell.mockLab")}</b>
-                {!hallTrial && <small>{t("shell.noHardware")}</small>}
-              </>
+              <span className="sidebar-version-inline">
+                v{__LUMA_HALL_VERSION__ || bridgeVersion || "3.4"}
+              </span>
             )}
           </div>
-          {!collapsed && (
-            <div className="sidebar-version">
-              <span>ma2-panel</span>
-              <span>{__LUMA_HALL_VERSION__ || bridgeVersion || "3.4.0"}</span>
-            </div>
-          )}
         </div>
       </aside>
+
+      {/* Single Slim Top Bar (54px) */}
       <header className="global-bar">
-        <div className={`connection-pill ${ready ? "online" : ""}`}>
-          <span className="status-led" />
-          <span>
-            {t(ready ? hallTrial ? "shell.liveReady" : "shell.selectionReady" : bridge.connectionKey())}
+        <div className="global-left">
+          {!ready ? (
+            <div className="connection-pill" role="status">
+              <span className="status-led" />
+              <span>{t(bridge.connectionKey())}</span>
+            </div>
+          ) : (
+            <span
+              className="status-led online global-live-dot"
+              title={t(hallTrial ? "shell.liveReady" : "shell.selectionReady")}
+            />
+          )}
+          <span
+            className={`show-name ${showMatched ? "matched" : ""}`}
+            title={showMatched ? `${showLabel} · ${t("shell.showMatched")}` : showLabel}
+          >
+            {headerShowText}
           </span>
+          {hallTrial && state.status?.manual && (
+            <Action onClick={() => action({ a: "link_connect" })}>{t("shell.connectMa2")}</Action>
+          )}
         </div>
-        <span className="show-name" title={deskShow && deskShow === config?.show ? `${showLabel} · ${t("shell.showMatched")}` : showLabel}>{showLabel}</span>
-        {hallTrial && (
-          <div className="hall-header-links">
-            {state.status.manual && (
-              <Action onClick={() => action({ a: "link_connect" })}>{t("shell.connectMa2")}</Action>
-            )}
-            <a className="help-button" href="/index.html">{t("shell.classic")}</a>
-          </div>
-        )}
+
         <div className="global-actions">
           {hlState !== "idle" && (
             <div
               className={`highlight-pill ${hlState}`}
               role="status"
-              title={hlState === "stuck" ? (hl.reason || t("layout.highlightStuckDefault")) : t("shell.highlightActiveTitle", { target: hlFixture ? `#${hlFixture.id} ${hlFixture.label}` : `#${hl.target ?? "?"}` })}
+              title={
+                hlState === "stuck"
+                  ? hl.reason || t("layout.highlightStuckDefault")
+                  : t("shell.highlightActiveTitle", {
+                      target: hlFixture ? `#${hlFixture.id} ${hlFixture.label}` : `#${hl.target ?? "?"}`,
+                    })
+              }
             >
               <Icon name="sun" size={14} />
               <span>
@@ -507,14 +549,16 @@ export default function App() {
             className="undo-btn"
             disabled={undoDisabled}
             title={undoTitle}
-            aria-label={latestUndo ? t("shell.undoAction", { action: latestUndo.what || latestUndo.a }) : t("shell.undo")}
+            aria-label={
+              latestUndo ? t("shell.undoAction", { action: latestUndo.what || latestUndo.a }) : t("shell.undo")
+            }
             onClick={runUndo}
           >
             <Icon name="reset" size={14} />
             <span>{undoing ? t("shell.undoing") : t("shell.undo")}</span>
           </button>
           <div className="grandmaster" title={errorMessage(masterBlock, t)}>
-            <Icon name="sun" size={16} />
+            <Icon name="sun" size={15} />
             <Range
               label={t("tool.master")}
               value={masterEvidence.value ?? null}
@@ -543,52 +587,40 @@ export default function App() {
           </button>
         </div>
       </header>
-      <div className={`workspace ${inspectorWorkspace ? "inspector-workspace" : ""}`}
-        style={{ "--inspector-width": `${inspectorSize.width}px` }}>
+
+      <div
+        className={`workspace ${inspectorWorkspace ? "inspector-workspace" : ""} ${inspectorSize.side ? "has-side-dock" : "is-portrait"}`}
+        style={{ "--inspector-width": `${inspectorSize.width}px` }}
+      >
         <main className={`main page-${page}`}>
-          {page !== "hall" && <div className="page-heading">
-            <div>
-              <div className="eyebrow">
-                LUMA /{" "}
-                {String(NAV.indexOf(page) + 1).padStart(
-                  2,
-                  "0",
-                )}
+          {page !== "hall" && (
+            <div className="page-heading">
+              <div>
+                <h1>{t(`nav.${page}`)}</h1>
+                <p>{PAGE_SUBTITLE[page] && t(PAGE_SUBTITLE[page])}</p>
               </div>
-              <h1>{t(`nav.${page}`)}</h1>
-              <p>{PAGE_SUBTITLE[page] && t(PAGE_SUBTITLE[page])}</p>
+              {page === "layout" && (
+                <Action onClick={() => openSettings("preparation")}>
+                  {t("common.preparation")}
+                  <Icon name="arrow" size={15} />
+                </Action>
+              )}
             </div>
-            {page === "hall" && (
-              <div className="hall-summary">
-                <span>
-                  {t("shell.number", { value: fixtures.length })}
-                  <small>{t("shell.fixtureCountLabel", { count: fixtures.length })}</small>
-                </span>
-                <span>
-                  {t("shell.number", { value: groups.length })}
-                  <small>{t("shell.groupCountLabel", { count: groups.length })}</small>
-                </span>
-                <span>
-                  {t("shell.number", { value: scenes.length })}
-                  <small>{t("shell.sceneCountLabel", { count: scenes.length })}</small>
-                </span>
-              </div>
-            )}
-            {page === "layout" && (
-              <Action onClick={() => openSettings("preparation")}>
-                {t("common.preparation")}
-                <Icon name="arrow" size={15} />
-              </Action>
-            )}
-          </div>}
-          {planNotice && planNotice.name === config?.show && (
-            <div className="inline-notice" role="status">{t("shell.planLoaded", { deskShow: planNotice.name })}</div>
           )}
+
+          {planNotice && planNotice.name === config?.show && (
+            <div className="inline-notice" role="status">
+              {t("shell.planLoaded", { deskShow: planNotice.name })}
+            </div>
+          )}
+
           {hlState === "stuck" && (
             <div className="error-banner highlight-stuck-banner" role="alert">
               <Icon name="sun" />
               <span>
-                {t("shell.highlightStuckBanner", { reason: hl.reason || t("layout.highlightStuckDefault") })}
+                {t("shell.highlightStuckBanner", {
+                  reason: hl.reason || t("layout.highlightStuckDefault"),
+                })}
               </span>
               <button
                 type="button"
@@ -599,18 +631,19 @@ export default function App() {
               </button>
             </div>
           )}
+
           {state.skippedOff?.length > 0 && (
             <div className="error-banner" role="alert">
-              {t("scenes.skippedOff", { executors: state.skippedOff.map(item => item.executor).join(", ") })}
+              {t("scenes.skippedOff", {
+                executors: state.skippedOff.map((item) => item.executor).join(", "),
+              })}
             </div>
           )}
+
           {(state.error || planMessage || blackoutUnknown) && (
             <div className="error-banner" role="alert">
               <Icon name="info" />
-              <span>
-                {errorMessage(state.error, t) || planMessage ||
-                  errorMessage(blackoutBlock, t)}
-              </span>
+              <span>{errorMessage(state.error, t) || planMessage || errorMessage(blackoutBlock, t)}</span>
               {blackoutUnknown && (
                 <button
                   type="button"
@@ -637,22 +670,93 @@ export default function App() {
                 </button>
               )}
               {state.error && (
-                <button
-                  aria-label={t("common.dismiss")}
-                  onClick={() => bridge.publish({ error: null })}
-                >
+                <button aria-label={t("common.dismiss")} onClick={() => bridge.publish({ error: null })}>
                   <Icon name="close" size={14} />
                 </button>
               )}
             </div>
           )}
+
           {armed && (
             <div className="arm-banner" role="status">
               {t("shell.blackoutArmed")}
             </div>
           )}
+
           {page === "hall" && (
             <>
+              {/* Custom User Groups Strip directly above Stage */}
+              <div
+                className="hall-groups-strip no-scrollbar"
+                role="region"
+                aria-label={t("hall.groups")}
+                inert={!!draft}
+              >
+                <button
+                  type="button"
+                  data-hall-group="all"
+                  className={`group-chip ${allSelected ? "active" : ""}`}
+                  aria-pressed={allSelected}
+                  disabled={!availableFixtureIds.length || state.selecting}
+                  onClick={() => {
+                    if (allSelected) {
+                      clearSelection();
+                    } else {
+                      selectedGroup.current = null;
+                      setGroupLabel(null);
+                      bridge.select(availableFixtureIds).catch((e) => bridge.report(e));
+                    }
+                  }}
+                >
+                  {t("hall.allCount", { count: availableFixtureIds.length })}
+                </button>
+
+                {hallGroups.map((group) => {
+                  const gIds = availableGroupIds(group, fixtures);
+                  const active = gIds.length > 0 && sameIds(gIds, state.selected);
+                  const total = group.fixtures?.length || 0;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      data-hall-group={group.id}
+                      className={`group-chip ${active ? "active" : ""}`}
+                      aria-pressed={active}
+                      disabled={!gIds.length || state.selecting}
+                      title={`${group.label} · ${t(isLocal(group) ? "fixtures.localGroup" : "fixtures.consoleGroup")} · ${t("shell.fixtureCount", { count: total })}`}
+                      onClick={() => {
+                        if (active) {
+                          clearSelection();
+                        } else {
+                          selectGroup(group);
+                        }
+                      }}
+                    >
+                      {group.icon ? (
+                        <span className="group-chip-icon" style={{ color: active ? "currentColor" : groupColor(group) }}>
+                          <Icon name={groupIcon(group)} size={13} />
+                        </span>
+                      ) : (
+                        <span
+                          className="group-chip-dot"
+                          style={{ background: active ? "currentColor" : groupColor(group) }}
+                        />
+                      )}
+                      <span>{group.label}</span>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  className="group-chip group-chip-add"
+                  disabled={!bridge.ready("group_save") || state.selecting}
+                  onClick={openCreateGroupFromSelection}
+                >
+                  {t("hall.newGroupChip")}
+                </button>
+              </div>
+
               <Stage
                 key={show}
                 {...{
@@ -667,42 +771,39 @@ export default function App() {
                 }}
                 selection={draftIds ?? state.selected}
                 onSelect={toggleHallFixture}
-                groupOptions={hallGroups}
-                selectionReady={ready} clearReady={bridge.ready("clear")}
-                onSelectGroup={selectGroup}
+                selectionReady={ready}
+                clearReady={bridge.ready("clear")}
                 draftIds={draftIds}
                 onStartDraft={() => {
-                  setQuickScenes(false);
                   setHallDraft({ context: bridge.context, ids: bridge.state.selected });
                 }}
                 onCancelDraft={() => setHallDraft(null)}
                 onApplyDraft={async () => {
                   if (!draft || bridge.state.selecting || bridge.context !== draft.context) return false;
-                  if (!await applySelection(draftIds, null, { confirm: true })) return false;
+                  if (!(await applySelection(draftIds, null, { confirm: true }))) return false;
                   setHallDraft(null);
                   return true;
                 }}
               />
-              <LiveSceneBar state={state} slots={slotIds} persistent inert={!!draft} />
-              <div inert={!!draft} className={`quick-scenes ${quickScenes ? "open" : ""}`} data-shortcut-layer={quickScenes ? "" : undefined}>
-                {quickScenes && <div className="quick-scenes-content" id="quick-scenes-content">
-                  <div className="quick-scenes-head">
-                    <button type="button" className="text-button" onClick={() => setModal("shortcuts")}>
-                      <Icon name="keyboard" size={14} /> {t("scenes.assignKeys")}
-                    </button>
-                    <button type="button" className="text-button" onClick={()=>setPage("scenes")}>{t("scenes.all")} <Icon name="arrow" size={14}/></button>
-                  </div>
-                  <SceneCards state={state} slots={slotIds} />
-                </div>}
-                <button className="quick-scenes-toggle" data-shortcut-dismiss aria-expanded={quickScenes} aria-controls="quick-scenes-content" onClick={()=>setQuickScenes(v=>!v)}>
-                  <Icon name="scenes" size={16}/><span>{t("scenes.quick")}</span><small>{scenes.length}</small><Icon name={quickScenes ? "chevronDown" : "chevronUp"} size={16} className="quick-scenes-caret" />
-                </button>
-              </div>
             </>
           )}
-          {page === "fixtures" && <FixturesWorkspace key={show} {...{state,visuals}} onSelect={select} onSelectGroup={selectGroup} onEditor={setGroupEditor}
-            onSelectAll={ids=>{selectedGroup.current=null;setGroupLabel("");bridge.select(ids).catch(e=>bridge.report(e));}}
-            onDeleted={()=>{}}/>}
+
+          {page === "fixtures" && (
+            <FixturesWorkspace
+              key={show}
+              {...{ state, visuals }}
+              onSelect={select}
+              onSelectGroup={selectGroup}
+              onEditor={setGroupEditor}
+              onSelectAll={(nextIds) => {
+                selectedGroup.current = null;
+                setGroupLabel("");
+                bridge.select(nextIds).catch((e) => bridge.report(e));
+              }}
+              onDeleted={() => {}}
+            />
+          )}
+
           {page === "scenes" && (
             <Scenes
               key={show}
@@ -713,7 +814,19 @@ export default function App() {
               onShortcuts={() => setModal("shortcuts")}
             />
           )}
-          {page === "layout" && editorReady && <LayoutWorkspace key={show} {...{state,visuals}} onVisualSaved={id=>{if(visuals[id])setVisualSettings(old=>({...old,[show]:{...old[show],[id]:undefined}}));}}/>}
+
+          {page === "layout" && editorReady && (
+            <LayoutWorkspace
+              key={show}
+              {...{ state, visuals }}
+              onVisualSaved={(id) => {
+                if (visuals[id]) {
+                  setVisualSettings((old) => ({ ...old, [show]: { ...old[show], [id]: undefined } }));
+                }
+              }}
+            />
+          )}
+
           {page === "settings" && (
             <Settings
               {...{
@@ -734,33 +847,104 @@ export default function App() {
             />
           )}
         </main>
+
         {inspectorWorkspace && (
-          <InspectorDock size={inspectorSize} selected={inspected} show={show} groupLabel={inspectorGroup}
-            selecting={state.selecting} selectionEditing={!!draft} onClear={() => {
-              selectedGroup.current = null;
-              setGroupLabel("");
-              bridge.select([]).catch(e => bridge.report(e));
-            }}>
-            <Inspector
-              key={`${show}:${state.selected.join(",")}`}
-              {...{ state, step, setStep, tools, visuals, fade, setFade }}
-              selected={inspected}
-              groupLabel={inspectorGroup}
-              selectionEditing={!!draft}
-            />
-          </InspectorDock>
+          <InspectorDock
+            size={inspectorSize}
+            page={page}
+            selected={inspected}
+            show={show}
+            groupLabel={inspectorGroup}
+            primaryColor={primaryColor}
+            selectionEditing={!!draft}
+            scenesPanel={
+              <HallScenesPanel
+                state={state}
+                slots={slotIds}
+                compact={false}
+                inert={!!draft}
+                onRecord={() => setModal("recordScene")}
+                onShortcuts={() => setModal("shortcuts")}
+                onAllScenes={() => setPage("scenes")}
+              />
+            }
+            compactScenesPanel={
+              <HallScenesPanel
+                state={state}
+                slots={slotIds}
+                compact
+                inert={!!draft}
+                onAllScenes={() => setPage("scenes")}
+              />
+            }
+            renderCapsule={({ onExpand, inert }) => (
+              <TactileCapsule
+                key={`cap:${show}:${state.selected.join(",")}`}
+                state={state}
+                selected={inspected}
+                groupLabel={inspectorGroup}
+                isMatchedGroup={!!matchedGroup}
+                tools={tools}
+                fade={fade}
+                selectionEditing={!!draft}
+                onClear={clearSelection}
+                onCreateGroup={openCreateGroupFromSelection}
+                onExpand={onExpand}
+                inert={inert}
+              />
+            )}
+            renderInspector={({ hideHeader }) => (
+              <Inspector
+                key={`${show}:${state.selected.join(",")}`}
+                {...{ state, step, setStep, tools, visuals, fade, setFade }}
+                selected={inspected}
+                groupLabel={inspectorGroup}
+                isMatchedGroup={!!matchedGroup}
+                selectionEditing={!!draft}
+                onClear={clearSelection}
+                onCreateGroup={openCreateGroupFromSelection}
+                hideHeader={hideHeader}
+              />
+            )}
+          />
         )}
       </div>
+
+      {/* Clean 5-Tab Bottom Bar on Tablet / Narrow (< 960px, hidden on >= 960px) */}
+      <nav className="bottom-nav" aria-label={t("nav.main")} inert={!!draft}>
+        {NAV.map((id) => {
+          const label = t(`nav.${id}`);
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-current={page === id ? "page" : undefined}
+              className={page === id ? "active" : ""}
+              onClick={() => setPage(id)}
+            >
+              <Icon name={id} size={20} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       {modal?.createPlanFor && (
         <Modal title={t("shell.confirmCreatePlan", { deskShow: modal.createPlanFor })} onClose={() => setModal(null)}>
           <Action onClick={() => setModal(null)}>{t("common.cancel")}</Action>
-          <Action variant="primary" disabled={!canCreatePlan || deskShow !== modal.createPlanFor}
+          <Action
+            variant="primary"
+            disabled={!canCreatePlan || deskShow !== modal.createPlanFor}
             onClick={() => {
               setModal(null);
               action({ a: "show_open_plan", name: modal.createPlanFor, create_only: true });
-            }}>{t("common.confirm")}</Action>
+            }}
+          >
+            {t("common.confirm")}
+          </Action>
         </Modal>
       )}
+
       {modal === "shortcuts" && (
         <Modal title={t("common.shortcuts")} onClose={() => setModal(null)}>
           <div className="shortcut-list">
@@ -778,9 +962,7 @@ export default function App() {
             ))}
           </div>
           <h3>{t("scenes.quick")}</h3>
-          <p className="muted">
-            {t("shortcuts.slotHelp")}
-          </p>
+          <p className="muted">{t("shortcuts.slotHelp")}</p>
           <div className="shortcut-slots">
             {Array.from({ length: 9 }, (_, i) => (
               <label key={i}>
@@ -798,20 +980,21 @@ export default function App() {
                   }}
                 >
                   <option value="">{t(invalidSlots[i] ? "shortcuts.invalidSlot" : "shortcuts.unassigned")}</option>
-                  {scenes.filter((s) => s.identity).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.label}
-                    </option>
-                  ))}
+                  {scenes
+                    .filter((s) => s.identity)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
                 </select>
               </label>
             ))}
           </div>
-          <p className="muted">
-            {t("shortcuts.disabledHelp")}
-          </p>
+          <p className="muted">{t("shortcuts.disabledHelp")}</p>
         </Modal>
       )}
+
       <AlertDialog
         isOpen={modal === "clearBlackout"}
         onOpenChange={(open) => {
@@ -825,12 +1008,19 @@ export default function App() {
         isActionLoading={clearingBlackout}
         onAction={clearUnknownBlackout}
       />
+
       {modal === "releaseHighlight" && (
         <Modal title={t("shell.highlightReleaseTitle")} onClose={() => setModal(null)}>
           <p className="muted">{t("shell.highlightReleaseWarn", { count: hl.zone?.length || 0 })}</p>
-          {hl.reason && <p className="record-scene-alert" role="status">{hl.reason}</p>}
+          {hl.reason && (
+            <p className="record-scene-alert" role="status">
+              {hl.reason}
+            </p>
+          )}
           <div className="record-scene-actions">
-            <Action type="button" onClick={() => setModal(null)}>{t("common.cancel")}</Action>
+            <Action type="button" onClick={() => setModal(null)}>
+              {t("common.cancel")}
+            </Action>
             <Action
               type="button"
               variant="primary"
@@ -842,24 +1032,25 @@ export default function App() {
           </div>
         </Modal>
       )}
+
       {modal === "recordScene" && (
         <RecordSceneModal key={show} state={state} onClose={() => setModal(null)} />
       )}
-      {groupEditor && editorReady && <GroupEditor key={show} {...{state,visuals}} initial={groupEditor} onClose={()=>setGroupEditor(null)}/>}
+
+      {groupEditor && editorReady && (
+        <GroupEditor key={show} {...{ state, visuals }} initial={groupEditor} onClose={() => setGroupEditor(null)} />
+      )}
+
       {state.status?.mock === true && modal === "sceneEditor" && (
-        <Modal
-          title={t("scenes.classicEditor")}
-          onClose={() => setModal(null)}
-        >
+        <Modal title={t("scenes.classicEditor")} onClose={() => setModal(null)}>
           <ErrorDetails error={state.error || selectionBlock} />
-          <p className="muted">{t("settings.legacy")} · {t("settings.legacyScope")}</p>
-          <LegacyFrame
-            page="index.html"
-            title={t("settings.legacy")}
-            className="modal-frame"
-          />
+          <p className="muted">
+            {t("settings.legacy")} · {t("settings.legacyScope")}
+          </p>
+          <LegacyFrame page="index.html" title={t("settings.legacy")} className="modal-frame" />
         </Modal>
       )}
+
       {wizardOpen && (
         <OnboardingWizard
           state={state}

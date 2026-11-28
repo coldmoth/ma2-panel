@@ -1,6 +1,8 @@
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import React, { useEffect, useId, useRef, useState } from "react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Action, Range, Empty, Modal } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
@@ -318,6 +320,189 @@ export function SceneCards({ state, slots, full = false }) {
         );
       })}
     </div>
+  );
+}
+
+export function HallScenesPanel({
+  state,
+  slots = [],
+  compact = false,
+  onRecord,
+  onShortcuts,
+  onAllScenes,
+  inert = false,
+}) {
+  const { t } = useLanguage();
+  const [pending, setPending] = useState(null);
+  const { stopping, launching } = useSceneTransitions(state);
+  const goBlock = bridge.blockReason("scene_go");
+  const offBlock = bridge.blockReason("scene_off");
+  const scenes = state.config?.scenes || [];
+
+  const liveScenes = scenes.filter(
+    (scene) => sceneActive(state, scene.id) === true || stopping.has(scene.id),
+  );
+  const displayLive = liveScenes.length
+    ? liveScenes
+    : launching
+      ? scenes.filter((s) => s.id === launching)
+      : [];
+
+  async function toggleScene(scene, isActive) {
+    if (isActive) {
+      if (stopping.has(scene.id) || offBlock || pending !== null) return;
+      markSceneStopping(scene.id, state.config?.scene_fade);
+      try {
+        await bridge.action({
+          a: "scene_off",
+          id: scene.id,
+          scene_identity: scene.identity,
+          config_revision: state.config.revision,
+        });
+      } catch (e) {
+        clearSceneStopping(scene.id);
+        bridge.report(e);
+      }
+      return;
+    }
+    if (goBlock || pending !== null) return;
+    clearSceneStopping(scene.id);
+    markSceneLaunching(scene.id);
+    setPending(scene.id);
+    try {
+      await bridge.action({
+        a: "scene_go",
+        id: scene.id,
+        scene_identity: scene.identity,
+        config_revision: state.config.revision,
+      });
+    } catch (e) {
+      clearSceneLaunching(scene.id);
+      bridge.report(e);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <section
+      className={`hall-scenes-panel ${compact ? "compact" : "side"}`}
+      aria-label={t("scenes.quick")}
+      inert={inert || undefined}
+    >
+      <div className="hall-scenes-head">
+        <div className="hall-scenes-title">
+          <span className="hall-scenes-eyebrow">
+            {compact ? t("hall.scenesOneTap") : t("nav.scenes")}
+          </span>
+          {!compact && <Badge variant="neutral" label={String(scenes.length)} />}
+          {displayLive.length > 0 && (
+            <span className="hall-scenes-live-pill" role="status">
+              <i className="live-pulse" aria-hidden="true" />
+              <span>
+                {displayLive[0].label || t("scenes.unnamed", { index: scenes.indexOf(displayLive[0]) + 1 })}
+              </span>
+            </span>
+          )}
+        </div>
+        {compact ? (
+          onAllScenes ? (
+            <button type="button" className="text-button hall-scenes-more" onClick={onAllScenes}>
+              {t("scenes.all")} <Icon name="arrow" size={13} />
+            </button>
+          ) : (
+            <span className="hall-scenes-hint">{t("hall.tapFixtureHint")}</span>
+          )
+        ) : (
+          onAllScenes && (
+            <button type="button" className="text-button hall-scenes-more" onClick={onAllScenes}>
+              {t("scenes.all")} <Icon name="arrow" size={13} />
+            </button>
+          )
+        )}
+      </div>
+
+      {!scenes.length ? (
+        <div className="hall-scenes-empty">
+          <strong>{t("scenes.empty")}</strong>
+          <small>{t("scenes.emptyHint")}</small>
+        </div>
+      ) : (
+        <div className={`hall-scenes-grid ${compact ? "compact" : "side"}`}>
+          {scenes.map((scene, i) => {
+            const active = sceneActive(state, scene.id);
+            const isLive = active === true;
+            const isStopping = stopping.has(scene.id);
+            const isPending = pending === scene.id;
+            const palette = colors[i % colors.length];
+            const slot = slots.indexOf(scene.id) + 1;
+            const label = scene.label || t("scenes.unnamed", { index: i + 1 });
+            const disabled = isLive
+              ? Boolean(offBlock || isStopping || pending !== null)
+              : Boolean(goBlock || pending !== null);
+            return (
+              <button
+                key={scene.id}
+                type="button"
+                data-hall-scene={scene.id}
+                className={`hall-scene-tile ${isLive ? "active" : ""} ${isStopping ? "stopping" : ""}`}
+                style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
+                disabled={disabled}
+                aria-pressed={isLive}
+                aria-label={isLive ? t("scenes.stopName", { name: label }) : t("scenes.play", { name: label })}
+                title={
+                  errorMessage(isLive ? offBlock : goBlock, t) ??
+                  t("scenes.executorHint", { executor: scene.exec })
+                }
+                onClick={() => toggleScene(scene, isLive)}
+              >
+                <div className="hall-scene-tile-top">
+                  <span className="hall-scene-dot" aria-hidden="true" />
+                  <span className="hall-scene-name">{label}</span>
+                  {slot > 0 && (
+                    <kbd className="scene-inline-key" title={t("shortcuts.sceneSlot", { slot })}>
+                      {slot}
+                    </kbd>
+                  )}
+                </div>
+                <span className="hall-scene-state">
+                  {isStopping
+                    ? t("scenes.stopping")
+                    : isPending
+                      ? t("scenes.pending")
+                      : isLive
+                        ? `● ${t("hall.sceneTapStop")}`
+                        : t("hall.sceneTapPlay")}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {!compact && (onRecord || onShortcuts) && (
+        <div className="hall-scenes-footer">
+          {onRecord && (
+            <Button
+              label={t("scenes.recordScene")}
+              variant="primary"
+              size="sm"
+              icon={<Icon name="plus" size={14} />}
+              onClick={onRecord}
+            />
+          )}
+          {onShortcuts && (
+            <Button
+              label={t("scenes.assignKeys")}
+              variant="secondary"
+              size="sm"
+              icon={<Icon name="keyboard" size={14} />}
+              onClick={onShortcuts}
+            />
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 let slotRequestSeq = 0;
