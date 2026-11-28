@@ -185,9 +185,50 @@ export function stageViewBox(hall, top, fixtures = []) {
   const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),pad=14;
   return [Math.min(...xs)-pad,Math.min(...ys)-pad,Math.max(...xs)-Math.min(...xs)+pad*2,Math.max(...ys)-Math.min(...ys)+pad*2].join(' ');
 }
-export function inspectorLimits(viewport, sidebar) {
+export function inspectorLimits(viewport, sidebar = 0) {
   const max = Math.max(120, Math.min(640, viewport * .48, viewport-sidebar-500));
   return {min:Math.min(280,max),max};
+}
+export function headBeamGeometry(sx, sy, tx, ty, options = {}) {
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const length = Math.hypot(dx, dy);
+  if (!Number.isFinite(length) || length < 1) return null;
+  const ux = dx / length;
+  const uy = dy / length;
+  const nx = -uy;
+  const ny = ux;
+  const r0 = options.startHalf ?? 3.5;
+  const baseR1 = options.endHalf ?? clamp(length * 0.24, 18, 24);
+  const r1 = Math.min(baseR1, Math.max(r0 + 2, length * 0.65));
+  const bulge = r1 * 0.55;
+  const s1x = sx + nx * r0;
+  const s1y = sy + ny * r0;
+  const s2x = sx - nx * r0;
+  const s2y = sy - ny * r0;
+  const e1x = tx + nx * r1;
+  const e1y = ty + ny * r1;
+  const e2x = tx - nx * r1;
+  const e2y = ty - ny * r1;
+  const cx = tx + ux * bulge;
+  const cy = ty + uy * bulge;
+  const rnd = (n) => Math.round(n * 100) / 100;
+  return {
+    d: `M ${rnd(s1x)} ${rnd(s1y)} L ${rnd(e1x)} ${rnd(e1y)} Q ${rnd(cx)} ${rnd(cy)} ${rnd(e2x)} ${rnd(e2y)} L ${rnd(s2x)} ${rnd(s2y)} Z`,
+    length,
+    ux,
+    uy,
+    nx,
+    ny,
+    r0,
+    r1,
+    grad: {
+      x1: rnd(sx),
+      y1: rnd(sy),
+      x2: rnd(tx + ux * bulge * 0.65),
+      y2: rnd(ty + uy * bulge * 0.65),
+    },
+  };
 }
 export function unproject(x, y, top, hall) {
   if (hall) {

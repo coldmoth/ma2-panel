@@ -103,9 +103,40 @@ test('auto bars use nearest wall in metres and preserve manual precision', async
 
 test('inspectorLimits allows side dock on laptop and tablet landscape, bottom dock on portrait', async () => {
  const {inspectorLimits}=await import('../src/model.mjs');
+ assert(inspectorLimits(1440).max === 640);
+ assert(inspectorLimits(1024).max >= 400);
  assert(inspectorLimits(1280, 190).max >= 280);
  assert(inspectorLimits(1366, 190).max >= 280);
  assert(inspectorLimits(1024, 68).max >= 280);
  assert(inspectorLimits(1024, 190).max >= 280);
  assert(inspectorLimits(820, 68).max < 280);
+});
+
+test('headBeamGeometry builds symmetric perpendicular cones at every angle and rejects degenerate lengths', async () => {
+ const {headBeamGeometry}=await import('../src/model.mjs');
+ assert.equal(headBeamGeometry(100, 100, 100.4, 100.3), null);
+ for (const deg of [0, 35, 90, 135, 180, 225, 270, 315]) {
+  const rad = (deg * Math.PI) / 180;
+  const tx = 200 + Math.cos(rad) * 110;
+  const ty = 200 + Math.sin(rad) * 110;
+  const g = headBeamGeometry(200, 200, tx, ty);
+  assert(g, `angle ${deg} should build geometry`);
+  assert(Math.abs(g.ux * g.nx + g.uy * g.ny) < 1e-9, 'normal must be perpendicular to beam vector');
+  assert(g.r1 >= 18 && g.r1 <= 24, `expected cone endHalf in 18..24, got ${g.r1}`);
+  // Horizontal beams (0° / 180°) must preserve full vertical thickness (never collapse into a needle).
+  const nums = g.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const ys = nums.filter((_, i) => i % 2 === 1);
+  const xs = nums.filter((_, i) => i % 2 === 0);
+  if (deg === 0 || deg === 180) {
+   assert(Math.max(...ys) - Math.min(...ys) >= 36, `horizontal beam at ${deg}° collapsed vertically`);
+  }
+  if (deg === 90 || deg === 270) {
+   assert(Math.max(...xs) - Math.min(...xs) >= 36, `vertical beam at ${deg}° collapsed horizontally`);
+  }
+  // Gradient runs strictly along the beam direction from source toward target.
+  const gx = g.grad.x2 - g.grad.x1;
+  const gy = g.grad.y2 - g.grad.y1;
+  const gLen = Math.hypot(gx, gy);
+  assert(Math.abs((gx / gLen) - g.ux) < 0.01 && Math.abs((gy / gLen) - g.uy) < 0.01);
+ }
 });

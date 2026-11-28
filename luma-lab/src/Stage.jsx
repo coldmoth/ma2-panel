@@ -8,7 +8,7 @@ import { deskOnline } from "./client.mjs";
 import { DesignGlyph } from "./DesignGlyphs.jsx";
 import { availableGroupIds, isLocal } from "./FixturesWorkspace.jsx";
 import { Icon } from "./Icons.jsx";
-import { project, unproject, fixtureKind, fixtureAngle, stageRect, stageViewBox, rgbToHex, displayValues, clamp, DEFAULT_HALL } from "./model.mjs";
+import { project, unproject, fixtureKind, fixtureAngle, stageRect, stageViewBox, rgbToHex, displayValues, clamp, headBeamGeometry, DEFAULT_HALL } from "./model.mjs";
 
 const sizes = {
   head: [24, 24],
@@ -503,6 +503,114 @@ export default function Stage({
     );
   }
 
+  const stageCenter = p(ax + aw / 2, ay + ah / 2);
+  const beamModels =
+    beams && !blackoutActive
+      ? positioned
+          .map((f) => {
+            const v = values(f);
+            const kind = visuals[f.id] || fixtureKind(f);
+            if (typeof v.dim !== "number" || v.dim <= 0 || f.missing) return null;
+            const shownF = ghost?.id === f.id ? { ...f, ...ghost } : f;
+            const [sx, sy] = p(shownF.x, shownF.y);
+            const color = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
+            const level = clamp(v.dim / 100, 0, 1);
+            const staleFactor = v.source === "last" ? 0.34 : 1;
+
+            if (kind === "bar") {
+              const baseAngle = fixtureAngle(shownF, kind, hall);
+              const washAngle = Number.isFinite(shownF.rot)
+                ? baseAngle
+                : baseAngle === 90 && shownF.x < 0.5
+                  ? -90
+                  : baseAngle === 0 && shownF.y > 0.5
+                    ? 180
+                    : baseAngle;
+              return {
+                id: f.id,
+                mode: "bar",
+                sx,
+                sy,
+                color,
+                opacity: level * 0.8 * staleFactor,
+                washAngle,
+              };
+            }
+
+            if (kind === "head") {
+              if (v.pan == null || v.tilt == null) return null;
+              const direction = headDirection(shownF, v);
+              if (direction == null) return null;
+              const reach = 0.25 + (clamp(v.tilt, 0, 100) / 100) * 0.08;
+              const [tx, ty] = p(
+                clamp(shownF.x + Math.cos(direction) * reach, 0.02, 0.98),
+                clamp(shownF.y + Math.sin(direction) * reach, 0.02, 0.98),
+              );
+              const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf: 3.5 });
+              if (!geom) return null;
+              return {
+                id: f.id,
+                mode: "head",
+                sx,
+                sy,
+                tx,
+                ty,
+                color,
+                opacity: level * 0.78 * staleFactor,
+                geom,
+              };
+            }
+
+            // Static fixtures: PAR, Fresnel, Washer, Profile, Generic
+            const dir = Number.isFinite(shownF.rot)
+              ? ((shownF.rot - 90) * Math.PI) / 180
+              : Math.atan2(stageCenter[1] - sy, stageCenter[0] - sx);
+            const ux = Math.cos(dir);
+            const uy = Math.sin(dir);
+            if (kind === "profile") {
+              const throwDist = 76;
+              const tx = sx + ux * throwDist;
+              const ty = sy + uy * throwDist;
+              const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf: 4.5, endHalf: 19 });
+              if (!geom) return null;
+              return {
+                id: f.id,
+                mode: "profile",
+                sx,
+                sy,
+                tx,
+                ty,
+                color,
+                opacity: level * 0.68 * staleFactor,
+                geom,
+              };
+            }
+
+            const haloRadius = kind === "washer" ? 44 : kind === "fresnel" ? 40 : 35;
+            const puffDist = kind === "washer" ? 50 : kind === "fresnel" ? 54 : 46;
+            const tx = sx + ux * puffDist;
+            const ty = sy + uy * puffDist;
+            const geom = headBeamGeometry(sx, sy, tx, ty, {
+              startHalf: kind === "washer" ? 10 : 7,
+              endHalf: kind === "washer" ? 28 : 23,
+            });
+            return {
+              id: f.id,
+              mode: "wash",
+              sx,
+              sy,
+              cx: sx + ux * 12,
+              cy: sy + uy * 12,
+              haloRx: haloRadius,
+              haloRy: top ? haloRadius : Math.round(haloRadius * 0.82),
+              color,
+              opacity: level * 0.74 * staleFactor,
+              geom,
+            };
+          })
+          .filter(Boolean)
+      : [];
+
   return (
     <section
       className={`stage-card ${editing ? "stage-editing" : "stage-hall"}`}
@@ -543,36 +651,58 @@ export default function Stage({
           }}
         >
           <defs>
-            <linearGradient id="floor" x2=".15" y2="1">
-              <stop stopColor="#1b1e2e" />
-              <stop offset="1" stopColor="#121522" />
+            <linearGradient id="floor" x2=".12" y2="1">
+              <stop stopColor="#181c2c" />
+              <stop offset="1" stopColor="#10131f" />
             </linearGradient>
-            <filter id="halo">
-              <feGaussianBlur stdDeviation="5" />
+            <filter id="beamBlur" x="-60%" y="-60%" width="220%" height="220%">
+              <feGaussianBlur stdDeviation="3.2" />
             </filter>
-            <filter id="barSoftBlur">
+            <filter id="washBlur" x="-70%" y="-70%" width="240%" height="240%">
+              <feGaussianBlur stdDeviation="4.4" />
+            </filter>
+            <filter id="barWashBlur" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="2.6" />
+            </filter>
+            <filter id="barSoftBlur" x="-50%" y="-50%" width="200%" height="200%">
               <feGaussianBlur stdDeviation="3.2" />
             </filter>
             {positioned.map((f) => {
               const c = values(f).rgb ? rgbToHex(values(f).rgb) : "#b89ff5";
               return (
                 <React.Fragment key={f.id}>
-                  <linearGradient id={`beam-${f.id}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={c} stopOpacity="0.6" />
-                    <stop offset="55%" stopColor={c} stopOpacity="0.18" />
-                    <stop offset="100%" stopColor={c} stopOpacity="0" />
-                  </linearGradient>
                   <linearGradient id={`bar-wash-${f.id}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={c} stopOpacity="0.76" />
-                    <stop offset="45%" stopColor={c} stopOpacity="0.24" />
+                    <stop offset="0%" stopColor={c} stopOpacity="0.68" />
+                    <stop offset="38%" stopColor={c} stopOpacity="0.26" />
+                    <stop offset="76%" stopColor={c} stopOpacity="0.06" />
                     <stop offset="100%" stopColor={c} stopOpacity="0" />
                   </linearGradient>
                   <radialGradient id={`spot-${f.id}`} cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stopColor={c} stopOpacity="0.54" />
-                    <stop offset="58%" stopColor={c} stopOpacity="0.16" />
+                    <stop offset="0%" stopColor={c} stopOpacity="0.52" />
+                    <stop offset="48%" stopColor={c} stopOpacity="0.18" />
                     <stop offset="100%" stopColor={c} stopOpacity="0" />
                   </radialGradient>
                 </React.Fragment>
+              );
+            })}
+            {beamModels.map((item) => {
+              if (!item.geom) return null;
+              const isWash = item.mode === "wash";
+              return (
+                <linearGradient
+                  key={`beam-grad-${item.id}`}
+                  id={`beam-${item.id}`}
+                  gradientUnits="userSpaceOnUse"
+                  x1={item.geom.grad.x1}
+                  y1={item.geom.grad.y1}
+                  x2={item.geom.grad.x2}
+                  y2={item.geom.grad.y2}
+                >
+                  <stop offset="0%" stopColor={item.color} stopOpacity={isWash ? "0.42" : "0.62"} />
+                  <stop offset="44%" stopColor={item.color} stopOpacity={isWash ? "0.15" : "0.24"} />
+                  <stop offset="80%" stopColor={item.color} stopOpacity={isWash ? "0.04" : "0.07"} />
+                  <stop offset="100%" stopColor={item.color} stopOpacity="0" />
+                </linearGradient>
               );
             })}
           </defs>
@@ -584,12 +714,13 @@ export default function Stage({
             {!top && (
               <polygon
                 points={`${p(0, 0)} ${p(1, 0)} ${p(1, 0)[0]},${p(1, 0)[1] - 38} ${p(0, 0)[0]},${p(0, 0)[1] - 38}`}
-                fill="#1d1b2d"
-                stroke="#363952"
+                fill="#191b2b"
+                stroke="#2e334c"
+                strokeWidth="1.25"
               />
             )}
-            <polygon data-room points={polygon(0, 0, 1, 1)} fill="url(#floor)" stroke="#333954" strokeWidth="1.4" />
-            <g stroke="#ffffff" strokeOpacity=".045">
+            <polygon data-room points={polygon(0, 0, 1, 1)} fill="url(#floor)" stroke="#2e344e" strokeWidth="1.25" />
+            <g stroke="#ffffff" strokeOpacity=".038">
               {Array.from({ length: 9 }, (_, i) => (
                 <React.Fragment key={i}>
                   <path d={`M${p(i / 8, 0)}L${p(i / 8, 1)}`} />
@@ -601,9 +732,9 @@ export default function Stage({
               data-stage-area
               points={polygon(ax, ay, aw, ah)}
               fill="#b49cfa"
-              fillOpacity=".07"
+              fillOpacity=".06"
               stroke="#b49cfa"
-              strokeOpacity=".34"
+              strokeOpacity=".28"
               strokeDasharray="5 5"
             />
             <text
@@ -611,7 +742,7 @@ export default function Stage({
               y={label[1]}
               textAnchor="middle"
               fill="#c4b5e8"
-              fillOpacity="0.5"
+              fillOpacity="0.46"
               fontSize="11"
               fontWeight="600"
               letterSpacing="5"
@@ -619,73 +750,71 @@ export default function Stage({
               {t("hall.stageLabel")}
             </text>
             <g pointerEvents="none">
-              {beams &&
-                !blackoutActive &&
-                positioned.map((f) => {
-                  const v = values(f);
-                  const kind = visuals[f.id] || fixtureKind(f);
-                  if (typeof v.dim !== "number" || v.dim <= 0 || f.missing) return null;
-                  const shownF = ghost?.id === f.id ? { ...f, ...ghost } : f;
-                  const [sx, sy] = p(shownF.x, shownF.y);
-                  const c = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
-                  const level = clamp(v.dim / 100, 0, 1);
-                  const opacity = level * (v.source === "last" ? 0.28 : 0.82);
-
-                  if (kind === "bar") {
-                    const baseAngle = fixtureAngle(shownF, kind, hall);
-                    const washAngle = Number.isFinite(shownF.rot)
-                      ? baseAngle
-                      : baseAngle === 90 && shownF.x < 0.5
-                        ? -90
-                        : baseAngle === 0 && shownF.y > 0.5
-                          ? 180
-                          : baseAngle;
-                    return (
-                      <g
-                        data-bar-glow={f.id}
-                        key={f.id}
-                        transform={`translate(${sx} ${sy}) rotate(${washAngle})`}
-                        opacity={opacity}
-                      >
-                        <path
-                          d="M -17 2 L 17 2 L 29 54 Q 0 60 -29 54 Z"
-                          fill={`url(#bar-wash-${f.id})`}
-                        />
-                        <rect
-                          x="-16"
-                          y="-2.5"
-                          width="32"
-                          height="5"
-                          rx="2.5"
-                          fill={c}
-                          opacity="0.58"
-                          filter="url(#barSoftBlur)"
-                        />
-                      </g>
-                    );
-                  }
-
-                  if (kind === "head" && (v.pan == null || v.tilt == null)) return null;
-                  const direction = kind === "head" ? headDirection(f, v) : null;
-                  if (kind === "head" && direction == null) return null;
-                  const [tx, ty] =
-                    direction == null
-                      ? p(ax + aw / 2, ay + ah / 2)
-                      : p(
-                          clamp(f.x + Math.cos(direction) * 0.28, 0.02, 0.98),
-                          clamp(f.y + Math.sin(direction) * 0.28, 0.02, 0.98),
-                        );
+              {beamModels.map((item) => {
+                if (item.mode === "bar") {
                   return (
-                    <g key={f.id} opacity={level * (v.source === "last" ? 0.22 : 0.62)}>
+                    <g
+                      data-bar-glow={item.id}
+                      key={item.id}
+                      transform={`translate(${item.sx} ${item.sy}) rotate(${item.washAngle})`}
+                      opacity={item.opacity}
+                    >
                       <path
-                        data-beam={f.id}
-                        d={`M${sx} ${sy}L${tx - 15} ${ty}Q${tx} ${ty + 10} ${tx + 15} ${ty}Z`}
-                        fill={`url(#beam-${f.id})`}
+                        d="M -17 2 L 17 2 L 30 56 Q 0 64 -30 56 Z"
+                        fill={`url(#bar-wash-${item.id})`}
+                        filter="url(#barWashBlur)"
                       />
-                      <ellipse cx={tx} cy={ty} rx="22" ry="10" fill={`url(#spot-${f.id})`} />
+                      <rect
+                        x="-16"
+                        y="-2.5"
+                        width="32"
+                        height="5"
+                        rx="2.5"
+                        fill={item.color}
+                        opacity="0.55"
+                        filter="url(#barSoftBlur)"
+                      />
                     </g>
                   );
-                })}
+                }
+
+                if (item.mode === "head" || item.mode === "profile") {
+                  const spotRx = Math.round(item.geom.r1 * (top ? 1.08 : 1.24));
+                  const spotRy = Math.round(item.geom.r1 * (top ? 1.08 : 0.74));
+                  return (
+                    <g key={item.id} opacity={item.opacity}>
+                      <circle cx={item.sx} cy={item.sy} r="12" fill={`url(#spot-${item.id})`} opacity="0.65" />
+                      <path
+                        data-beam={item.id}
+                        d={item.geom.d}
+                        fill={`url(#beam-${item.id})`}
+                        filter="url(#beamBlur)"
+                      />
+                      <ellipse cx={item.tx} cy={item.ty} rx={spotRx} ry={spotRy} fill={`url(#spot-${item.id})`} />
+                    </g>
+                  );
+                }
+
+                return (
+                  <g key={item.id} data-beam={item.id} opacity={item.opacity}>
+                    <ellipse
+                      cx={item.cx}
+                      cy={item.cy}
+                      rx={item.haloRx}
+                      ry={item.haloRy}
+                      fill={`url(#spot-${item.id})`}
+                    />
+                    {item.geom && (
+                      <path
+                        d={item.geom.d}
+                        fill={`url(#beam-${item.id})`}
+                        filter="url(#washBlur)"
+                        opacity="0.72"
+                      />
+                    )}
+                  </g>
+                );
+              })}
             </g>
             {(editing
               ? [...positioned].sort((a, b) => Number(selection.includes(a.id)) - Number(selection.includes(b.id)))
@@ -698,11 +827,10 @@ export default function Stage({
               const [sx, sy] = p(shownF.x, shownF.y);
               const on = selection.includes(f.id);
               const hit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
+              const headDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
               const angle =
                 fixtureAngle(shownF, kind, hall) +
-                (!editing && kind === "head" && headDirection(f, v) != null
-                  ? (headDirection(f, v) * 180) / Math.PI + 90
-                  : 0);
+                (headDir != null ? (headDir * 180) / Math.PI + 90 : 0);
               const isLit = !editing && !f.missing && !blackoutActive && typeof v.dim === "number" && v.dim > 0;
               const glowColor = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
               const hitW = editing || touchTarget ? hit * 2 : kind === "bar" ? 46 : 34;
