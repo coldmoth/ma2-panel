@@ -512,9 +512,13 @@ class Updater:
 
     def begin(self, gate, stop, launch_spec, expected_version=None):
         work = update.transaction(self.root)
+        recover_pending(self.root)
         ident = uuid.uuid4().hex
         if not update.acquire_lock(self.root, ident):
-            return status(self.root)
+            current = status(self.root)
+            if current.get('phase') in TERMINAL:
+                raise update.UpdateError('Не удалось запустить обновление: осталась блокировка .updates/browser.lock')
+            return current
         progress(self.root, ident, 'downloading', owner=os.getpid(), error='')
         self.task = asyncio.create_task(self._run(ident, gate, stop, launch_spec, expected_version))
         return status(self.root)
@@ -567,15 +571,22 @@ def recover_pending(root):
     current = status(root)
     lock = Path(root) / '.updates/browser.lock'
     if lock.exists():
-        owner = json.loads((lock / 'owner.json').read_text(encoding='utf-8'))
+        owner_file = lock / 'owner.json'
+        try:
+            owner = json.loads(owner_file.read_text(encoding='utf-8')) if owner_file.exists() else {}
+        except (OSError, ValueError):
+            owner = {}
         if current.get('id') != owner.get('id'):
             if not update.process_alive(owner.get('owner')):
                 update.recover(root)
                 release_lock(root)
             return
+        if current['phase'] in TERMINAL:
+            pid = owner.get('owner') if owner.get('owner') is not None else current.get('owner')
+            if not update.process_alive(pid):
+                release_lock(root)
+            return
     if current['phase'] in TERMINAL:
-        if lock.exists() and not update.process_alive(current.get('owner')):
-            release_lock(root)
         return
     if not update.process_alive(current.get('owner')):
         update.recover(root)
@@ -748,7 +759,10 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
         # This releases the restarted bridge's admission hold, and refuses busy work.
         if busy():
             return JSONResponse({'ok': False, 'err': 'Панель занята. Дождитесь окончания действий и повторите'}, status_code=409)
-        return {'ok': True, **manager.begin(gate, stop, {**spec, 'reopen': reopen}, chosen)}
+        try:
+            return {'ok': True, **manager.begin(gate, stop, {**spec, 'reopen': reopen}, chosen)}
+        except update.UpdateError as exc:
+            return JSONResponse({'ok': False, 'err': str(exc)}, status_code=409)
 
 
 if __name__ == '__main__':

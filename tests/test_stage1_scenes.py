@@ -313,3 +313,36 @@ def test_loss_of_context_stops_native_transition_without_late_commands(tmp_path,
         await asyncio.gather(*c.bg, return_exceptions=True)
     try: asyncio.run(run())
     finally: bridge.log.removeHandler(c.diag_handler)
+
+
+def test_blackout_clear_recovers_unknown_state_only_with_confirm(bridge_cfg):
+    with bridge_cfg() as (ws, mock, path):
+        journal = path.parent / 'blackout.json'
+        # Refused when not in unknown phase
+        assert not ask(ws, {'a': 'blackout_clear', 'confirm': True})['ok']
+        # Drive blackout into unknown state (external Grand Master change)
+        assert ask(ws, {'a': 'blackout'})['ok']
+        assert journal.exists()
+        mock.grand_master = 40
+        assert not ask(ws, {'a': 'blackout', 'request_id': 'bo-unknown'})['ok']
+        st = until(ws, lambda m: m.get('status', {}).get('blackout', {}).get('phase') == 'unknown')['status']
+        assert st['readiness']['actions']['recovery']['blackout_clear'] is None
+        # Refused without explicit confirm: True
+        assert not ask(ws, {'a': 'blackout_clear'})['ok']
+        assert not ask(ws, {'a': 'blackout_clear', 'confirm': False})['ok']
+        assert journal.exists()
+        # Confirmed clear removes blackout.json, resets phase to idle, and allows new blackout
+        ws.send_json({'a': 'blackout_clear', 'confirm': True})
+        res = None
+        st2 = None
+        while res is None or st2 is None:
+            msg = ws.receive_json()
+            if msg.get('status', {}).get('blackout', {}).get('phase') == 'idle':
+                st2 = msg['status']
+            if msg.get('a') == 'blackout_clear' and 'ok' in msg:
+                res = msg
+        assert res['ok'] is True
+        assert not journal.exists()
+        assert st2['readiness']['actions']['general']['blackout'] is None
+        assert st2['readiness']['actions']['recovery']['blackout_clear'] is not None
+        assert ask(ws, {'a': 'blackout'})['ok'] is True

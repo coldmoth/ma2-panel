@@ -10,7 +10,7 @@ FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear"
         "scene_rename", "scene_delete", "hall_save", "fixture_flag", "ma2_read", "ma2_import",
         "ma2_group_go", "ma2_preset_go", "group_store_ma2", "plan_copy", "dmx_map", "undo",
         "scene_slot_find", "scene_slot_cancel", "rdm_list", "rdm_link", "rdm_identify", "patch_plan", "patch_apply", "import_confirm_merge",
-        "rdm_prepare", "rdm_start", "rdm_stop", "rdm_check"}
+        "rdm_prepare", "rdm_start", "rdm_stop", "rdm_check", "blackout_clear"}
 SLIDERS = {"master", "dim", "color", "move", "jog", "zoom", "focus", "strobe"}
 # Lines built from the plan's fixture and executor numbers: refused while the desk has another show open.
 # Blackout, Master, page change and Stop stay available.
@@ -29,7 +29,7 @@ READINESS_ACTIONS = {
     "light": PLAN_WRITES | {"scene_slot_find", "highlight"},
     "general": {"master", "blackout", "page_go", "clear"},
     "recovery": {"halt", "resume", "link_connect", "link_drop", "show_identify", "highlight_off",
-                 "highlight_ping", "rdm_stop", "rdm_check", "scene_slot_cancel", "undo"},
+                 "highlight_ping", "rdm_stop", "rdm_check", "scene_slot_cancel", "undo", "blackout_clear"},
 }
 
 
@@ -369,7 +369,7 @@ def build(action: dict, cfg: dict) -> list[str]:
     if not isinstance(action, dict):
         raise ActionError("действие должно быть объектом")
     a = action.get("a")
-    if a in ("halt", "resume", "clear", "undo", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save", "move_start", "move", "preset_save", "preset_go",
+    if a in ("halt", "resume", "clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save", "move_start", "move", "preset_save", "preset_go",
              "preset_delete", "group_save", "group_delete", "beam_home", "beam_invert",
              "scene_create", "scenes_import", "page_save", "scene_rename", "scene_delete", "hall_save", "fixture_flag", "plan_copy"):
         return []

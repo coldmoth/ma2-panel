@@ -1481,7 +1481,7 @@ def test_c1_ws_reports_admission_without_sending_desk_commands(bridge_cfg, case,
             assert status["actions"]["general"]["master"] is None
             assert status["actions"]["general"]["blackout"] is None
             assert ask(ws, {"a": "master", "v": 25, "request_id": "c1-master"})["ok"]
-            assert "Master 2.1 At 25" in mock.received
+            assert "SpecialMaster 2.1 At 25" in mock.received
         assert ask(ws, {"a": "halt"})["ok"]
 
 

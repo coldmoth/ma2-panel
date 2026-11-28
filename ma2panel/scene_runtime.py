@@ -152,6 +152,13 @@ class GrandMasterBlackout:
         self.context = None
         self.previous = None
 
+    def clear(self):
+        if self.state.get('phase') != 'unknown':
+            raise ActionError('сброс затемнения доступен только при неизвестном состоянии Blackout')
+        self.journal.unlink(missing_ok=True)
+        self.state = {'phase': 'idle'}
+        self.context = self.previous = None
+
     async def read(self, send):
         nonce = secrets.token_hex(8)
         await send(grand_probe_command(nonce))

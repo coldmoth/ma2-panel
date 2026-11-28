@@ -323,3 +323,28 @@ def test_orphan_lock_before_status_write_is_recovered(tmp_path, monkeypatch):
     bu.recover_pending(tmp_path)
     assert update.acquire_lock(tmp_path, '7' * 32)
     update.remove(tmp_path / '.updates/browser.lock')
+
+
+def test_begin_recovers_stale_lock_and_refuses_live_lock_in_terminal_phase(tmp_path, monkeypatch):
+    async def go():
+        old_id = '8' * 32
+        bu.progress(tmp_path, old_id, 'completed', version='3.4.0', owner=999999999)
+        assert update.acquire_lock(tmp_path, old_id)
+        # Dead PID lock + completed status: begin() must recover stale lock and start a fresh download
+        monkeypatch.setattr(update, 'process_alive', lambda pid: False)
+        manager = bu.Updater(tmp_path)
+        monkeypatch.setattr(bu, 'latest', lambda *a, **k: {'version': 'v3.4.1', 'url': 'x', 'checksum_url': 'y'})
+        monkeypatch.setattr(bu, 'prepare', lambda *args: (_ for _ in ()).throw(update.UpdateError('stop here')))
+        started = manager.begin(lambda: True, lambda: None, {'args': [], 'ports': [8080]})
+        assert started['phase'] == 'downloading' and started['id'] != old_id
+        await manager.task
+        assert bu.status(tmp_path)['phase'] == 'failed'
+
+        # Live PID lock + terminal completed status: begin() must raise UpdateError, never silently return old completed
+        bu.progress(tmp_path, old_id, 'completed', version='3.4.0', owner=12345)
+        assert update.acquire_lock(tmp_path, old_id)
+        monkeypatch.setattr(update, 'process_alive', lambda pid: True)
+        with pytest.raises(update.UpdateError, match='browser\\.lock'):
+            manager.begin(lambda: True, lambda: None, {'args': [], 'ports': [8080]})
+        update.remove(tmp_path / '.updates/browser.lock')
+    asyncio.run(go())

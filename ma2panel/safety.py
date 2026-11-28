@@ -154,6 +154,21 @@ def load_secret(folder: Path) -> str:
     return ""
 
 
+DEFAULT_MASTER_CMD = "SpecialMaster 2.1 At {v}"
+LEGACY_MASTER_CMD = "Master 2.1 At {v}"
+
+
+def effective_master(settings: dict | None = None, cfg: dict | None = None) -> dict:
+    raw = (settings or {}).get("master")
+    if raw is None and cfg is not None:
+        raw = cfg.get("master")
+    master = dict(raw) if isinstance(raw, dict) else {}
+    cmd = master.get("cmd")
+    if not cmd or cmd == LEGACY_MASTER_CMD:
+        master["cmd"] = DEFAULT_MASTER_CMD
+    return master
+
+
 def load_settings(path: Path) -> dict:
     recover_settings(path.parent)
     if not path.exists():
@@ -164,6 +179,8 @@ def load_settings(path: Path) -> dict:
         raise SystemExit(f"Битый JSON в {path}: {e}")
     if without_passwords(data) != data:
         raise SystemExit(f"Пароль нельзя хранить в {path}: положите его в secret.env (MA2_PASSWORD=...)")
+    if isinstance(data, dict) and isinstance(data.get("master"), dict) and data["master"].get("cmd") == LEGACY_MASTER_CMD:
+        data = {**data, "master": {**data["master"], "cmd": DEFAULT_MASTER_CMD}}
     return data
 
 

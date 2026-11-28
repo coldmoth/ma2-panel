@@ -395,3 +395,19 @@ def test_rejected_blackout_does_not_mutate_epoch_throttle_or_evidence(tmp_path):
         # Subsequent light action without blackout_epoch must NOT be rejected as stale epoch
         ws.send_json({"a": "dim", "v": 55})
         until(ws, lambda m: m.get("shown", {}).get("12", {}).get("dim") == 55)
+
+
+def test_legacy_master_2_1_cmd_is_automigrated_preserving_custom_cmds(tmp_path):
+    from ma2panel.safety import effective_master, load_settings
+
+    assert effective_master({"master": {"cmd": "Master 2.1 At {v}"}}) == {"cmd": "SpecialMaster 2.1 At {v}"}
+    assert effective_master({"master": {"cmd": "Master 2.7 At {v}"}}) == {"cmd": "Master 2.7 At {v}"}
+    assert effective_master({}, {"master": {"cmd": "Master 2.1 At {v}"}}) == {"cmd": "SpecialMaster 2.1 At {v}"}
+    assert effective_master({}) == {"cmd": "SpecialMaster 2.1 At {v}"}
+
+    sp = tmp_path / "settings.json"
+    sp.write_text(json.dumps({"master": {"cmd": "Master 2.1 At {v}"}}), encoding="utf-8")
+    assert load_settings(sp)["master"]["cmd"] == "SpecialMaster 2.1 At {v}"
+
+    sp.write_text(json.dumps({"master": {"cmd": "Master 2.7 At {v}"}}), encoding="utf-8")
+    assert load_settings(sp)["master"]["cmd"] == "Master 2.7 At {v}"

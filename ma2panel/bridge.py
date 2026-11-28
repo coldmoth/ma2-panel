@@ -52,7 +52,7 @@ from . import exports
 from . import rdm_search
 from . import diagnostic_upload
 from types import SimpleNamespace
-from .safety import validate_settings, without_passwords, DEFAULT_MA2, effective_safety, load_secret, load_settings, make_guard, redact
+from .safety import validate_settings, without_passwords, DEFAULT_MA2, effective_master, effective_safety, load_secret, load_settings, make_guard, redact
 
 log = logging.getLogger("bridge")
 HERE = Path(__file__).parent.parent
@@ -69,7 +69,7 @@ def is_loopback(request: Request) -> bool:
 # «История»: names, and which actions change only the desk (shown in the list, not undone by the panel)
 HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Позиция", "jog": "Позиция", "nudge": "Позиция", "aim": "Позиция",
                  "preset_go": "Пресет позиции", "zoom": "Zoom", "focus": "Focus", "strobe": "Стробоскоп", "scene_go": "Сцена",
-                 "scene_off": "Сцена выкл", "blackout": "Затемнение", "scene_create": "Запись сцены", "scene_rename": "Имя сцены",
+                 "scene_off": "Сцена выкл", "blackout": "Затемнение", "blackout_clear": "Сброс затемнения", "scene_create": "Запись сцены", "scene_rename": "Имя сцены",
                  "scene_delete": "Удаление сцены", "page_save": "Имя страницы", "group_save": "Группа", "group_delete": "Удаление группы",
                  "group_store_ma2": "Группа в MA2", "preset_save": "Пресет", "preset_delete": "Удаление пресета", "layout_save": "Расстановка",
                  "hall_save": "Форма зала", "fixture_flag": "Прибор", "beam_home": "Луч", "beam_invert": "Луч", "dmx_map": "Каналы DMX",
@@ -828,6 +828,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 return update
             if show_file:
                 return show_file
+            if a == "blackout_clear":
+                if blackout.state.get("phase") != "unknown":
+                    return reason("action_blocked", "сброс затемнения доступен только при неизвестном состоянии Blackout")
+                return None
             if a in {"highlight_off", "highlight_ping", "rdm_stop", "rdm_check"}:
                 return recovery_block(a)
             if a == "highlight":
@@ -1018,7 +1022,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return transition_lines(action, cfg, lambda ex: mode == "full" or ex in allowed_scenes, transition_owners), {}
         if a == "blackout":
             raise ActionError("Blackout выполняется отдельной транзакцией Grand Master")
-        return build(action, {**cfg, "master": settings.get("master", cfg.get("master", {"cmd": "SpecialMaster 2.1 At {v}"}))}), {}
+        return build(action, {**cfg, "master": effective_master(settings, cfg)}), {}
 
     def read_scene_identity(ex, scene):
         try:
@@ -3053,6 +3057,19 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     "plan_selection": plan_selection_status()}
         if why := show_file_block():
             return refusal(a, why)
+        if a == "blackout_clear":
+            if action.get("confirm") is not True:
+                return {"ok": False, "a": a, "err": "требуется подтверждение проверки Grand Master на пульте (confirm: true)"}
+            async with action_lock:
+                if blackout.state.get("phase") != "unknown":
+                    return refusal(a, reason("action_blocked", "сброс затемнения доступен только при неизвестном состоянии Blackout"))
+                try:
+                    blackout.clear()
+                except (ActionError, OSError) as e:
+                    return {"ok": False, "a": a, "err": str(e)}
+            log.warning("состояние Blackout сброшено оператором после проверки пульта (%s)", ws.client.host if ws.client else "?")
+            await broadcast(status_msg())
+            return {"ok": True, "a": a}
         if a == "mock_drop" and mock:
             app.state.mock.drop()
             return {"ok": True, "a": a}
@@ -3209,7 +3226,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 # Reject stale intent before it can flush unrelated, pending light values.
                 check_scene_intent(action)
             if a in SLIDERS:
-                check_move(action) if a == "move" else build(action, {**cfg, "master": settings.get("master", cfg.get("master", {"cmd": "SpecialMaster 2.1 At {v}"}))})  # reject bad values now, not on the tick
+                check_move(action) if a == "move" else build(action, {**cfg, "master": effective_master(settings, cfg)})  # reject bad values now, not on the tick
                 if a == "master":
                     ids = []
                 elif a == "move":
