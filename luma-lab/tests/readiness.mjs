@@ -38,7 +38,7 @@ try {
     });
   });
   await page.goto(process.env.LUMA_URL || "http://127.0.0.1:5206");
-  await page.getByText("Mock MA2 · выбор доступен", { exact: true }).waitFor();
+  await page.locator(".global-live-dot").waitFor();
   const fixture = page.locator('[data-fixture="9"]');
   await fixture.click();
   const dimmer = page.getByRole("slider", { name: "Яркость", exact: true });
@@ -62,9 +62,9 @@ try {
   assert.equal(await otherFixture.getAttribute("aria-pressed"), "true");
   assert.equal(await fixture.getAttribute("aria-pressed"), "false");
   assert(await dimmer.isDisabled());
-  await page.locator(".inspector-toggle").click();
-  assert.equal(await dimmer.count(), 0);
-  await page.locator(".inspector-toggle").click();
+  await page.locator(".main-nav").getByRole("button", { name: "Приборы", exact: true }).click();
+  assert(await dimmer.isDisabled());
+  await page.locator(".main-nav").getByRole("button", { name: "Зал", exact: true }).click();
   assert(await dimmer.isDisabled());
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("1");
@@ -73,7 +73,7 @@ try {
 
   unconfirmed = false;
   deliverStatus();
-  await page.getByText("Mock MA2 · выбор доступен", { exact: true }).waitFor();
+  await page.locator(".global-live-dot").waitFor();
   assert.equal(await otherFixture.getAttribute("aria-pressed"), "true");
   assert.equal(sent.length, before);
   await page.keyboard.press("1");

@@ -89,13 +89,13 @@ try {
   await select(9);
   await settled([9]);
 
-  const toggle = page.locator(".inspector-toggle");
+  const nav = (name) => page.locator(".main-nav").getByRole("button", { name, exact: true });
   const reopen = async () => {
     const before = actions.length;
-    await toggle.click();
-    await page.locator(".inspector-strip").waitFor();
+    await nav("Fixtures").click();
+    await page.locator('[data-catalog-fixture="9"]').waitFor();
     await settled([9]);
-    await toggle.click();
+    await nav("Hall").click();
     await section.waitFor();
     assert.deepEqual(actions.slice(before), []);
   };

@@ -129,14 +129,14 @@ try {
   assert.deepEqual(actions, expected);
 
   await button("Hall").click();
-  const shelf = page.locator(".quick-scenes-toggle");
-  await shelf.click();
+  const viewTrigger = page.getByRole("button", { name: "View", exact: true });
+  await viewTrigger.click();
+  await page.locator(".stage-view-menu").waitFor();
   await keyboard.press("1");
   await keyboard.press("b");
   await keyboard.press("b");
   await keyboard.press("Escape");
-  assert.equal(await shelf.getAttribute("aria-expanded"), "false");
-  assert(await shelf.evaluate(el => el === document.activeElement));
+  await page.locator(".stage-view-menu").waitFor({ state: "hidden" });
   assert.deepEqual(actions, expected);
   console.log("PASS keyboard context:", JSON.stringify(actions));
 } finally {

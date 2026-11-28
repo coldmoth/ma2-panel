@@ -56,9 +56,9 @@ try {
  await dialog().getByRole('checkbox',{name:'В группе: PAR 15',exact:true}).uncheck();
  await dialog().getByRole('button',{name:'Цвет #7ab7b0',exact:true}).click();await dialog().getByRole('button',{name:'Иконка: Свет',exact:true}).click();await save();
  const renamed=await group('Левая сцена');assert.equal(renamed.id,left.id);assert.deepEqual(renamed.fixtures,[1,9,19]);assert.equal(renamed.icon,'sun');assert.equal(renamed.color,'#7ab7b0');
- await page.getByRole('button',{name:'Зал',exact:true}).click();await page.locator('.sidebar-groups>button').filter({hasText:'Левая сцена'}).click();await settled();
+ await page.getByRole('button',{name:'Зал',exact:true}).click();await page.locator('.hall-groups-strip [data-hall-group]').filter({hasText:'Левая сцена'}).click();await settled();
  assert.deepEqual((await state()).selected,[1,9,19]);
- const groupIconPath = page.locator('.sidebar-groups>button').filter({hasText:'Левая сцена'}).locator('svg path');
+ const groupIconPath = page.locator('.hall-groups-strip [data-hall-group]').filter({hasText:'Левая сцена'}).locator('svg path');
  const sunIconPath = page.locator('.global-bar .grandmaster > svg path');
  assert.equal(await groupIconPath.getAttribute('d'), await sunIconPath.getAttribute('d'));
  record('rename/remove/color/icon persist; Hall selects updated fixture IDs and icon');
@@ -97,7 +97,7 @@ try {
  record('search name/ID/type; Shift multiselect; create group from selected fixtures');
  await nav().getByRole('button',{name:'Новая локальная группа',exact:true}).click();await dialog().getByLabel('Название группы').fill('Пустая');await save();await openGroup('Пустая');await page.getByText('Группа пока пуста',{exact:true}).waitFor();await deleteGroup('Пустая');record('empty groups create/open/delete');
  // Deleting the active Hall group clears local selection without sending Clear.
- await page.getByRole('button',{name:'Зал',exact:true}).click();await page.locator('.sidebar-groups>button').filter({hasText:'Левая сцена'}).click();await settled();
+ await page.getByRole('button',{name:'Зал',exact:true}).click();await page.locator('.hall-groups-strip [data-hall-group]').filter({hasText:'Левая сцена'}).click();await settled();
  await page.getByRole('button',{name:'Приборы',exact:true}).click();await openGroup('Левая сцена');
  for(const [width,height] of [[1440,900],[1024,768]]){
   await page.setViewportSize({width,height});await page.waitForTimeout(100);

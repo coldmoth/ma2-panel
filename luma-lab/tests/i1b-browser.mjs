@@ -44,7 +44,7 @@ try {
   const labels = {
     en: {
       hall: "Hall", fixtures: "Fixtures", scenes: "Scenes", layout: "Layout", settings: "Settings",
-      top: "Top view", dim: "Dimmer", clear: "Clear selection", quick: "Quick scenes",
+      view: "View", top: "Top view", dim: "Dimmer", clear: "Clear selection", quick: "Quick scenes",
       catalog: "Find a fixture", create: "New local group", groupName: "Group name",
       groupActions: "Group actions", remove: "Delete group", confirmDelete: "Delete local group?",
       library: "Scene library", stop: "Stop", undo: "Undo", properties: "Fixture properties",
@@ -57,7 +57,7 @@ try {
     },
     ru: {
       hall: "Зал", fixtures: "Приборы", scenes: "Сцены", layout: "Расстановка", settings: "Настройки",
-      top: "Вид сверху", dim: "Яркость", clear: "Снять выделение", quick: "Быстрые сцены",
+      view: "Вид", top: "Вид сверху", dim: "Яркость", clear: "Снять выделение", quick: "Быстрые сцены",
       catalog: "Найти прибор", create: "Новая локальная группа", groupName: "Название группы",
       groupActions: "Действия группы", remove: "Удалить группу", confirmDelete: "Удалить локальную группу?",
       library: "Библиотека сцен", stop: "Остановить", undo: "Отменить", properties: "Свойства прибора",
@@ -75,7 +75,9 @@ try {
     await settled();
     await language(locale);
     await nav(l.hall);
+    await button(l.view).click();
     await button(l.top).click();
+    await page.keyboard.press("Escape");
     const start = actions.length;
     const fixture = page.locator('[data-fixture="9"]');
     await fixture.click();
@@ -86,10 +88,7 @@ try {
     await checkOverflow(`${locale} Hall and Inspector`);
     await button(l.clear).click();
     await settled();
-    await page.locator(".quick-scenes-toggle").click();
-    await text(l.quick, page.locator(".quick-scenes-toggle"));
-    await page.locator(".quick-scenes .scene-launch").first().waitFor();
-    await page.locator(".quick-scenes-toggle").click();
+    await page.locator(".hall-scenes-panel.side [data-hall-scene]").first().waitFor();
 
     await nav(l.fixtures);
     const search = page.getByRole("searchbox", { name: l.catalog, exact: true });

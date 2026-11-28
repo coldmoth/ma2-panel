@@ -56,6 +56,11 @@ try {
  await page.getByRole('button',{name:'Вид сверху',exact:true}).click();
  await page.waitForTimeout(150);
  await choose(1);
+ // Verify visual fixture icon grid has LED bar first and saves cleanly on 1-tap.
+ assert.equal(await page.locator('.layout-icon-grid [data-icon-option]').first().getAttribute('data-icon-option'), 'bar');
+ await page.locator('.layout-icon-grid [data-icon-option="par"]').click();await saved();assert.equal((await fixture(1)).icon,'par');
+ await page.locator('.layout-icon-grid [data-icon-option="bar"]').click();await saved();assert.equal((await fixture(1)).icon,'bar');
+ results.push('visual icon picker grid (LED bar first) saves and persists');
  await rotate(1,45,{shift:true});assert.equal((await fixture(1)).rot,45);
  results.push('mouse rotation 45° with Shift; persisted');
  await page.getByRole('spinbutton',{name:'Поворот, °',exact:true}).fill('90');

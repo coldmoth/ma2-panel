@@ -72,9 +72,11 @@ try {
   await page.keyboard.up("Shift");
   await wait((b) => b.state.selected.join(",") === "9,10");
   results.push("acknowledged selection and Shift");
+  await click("View");
   await click("Top view");
   assert.equal(await page.locator("[data-fixture]").count(), 20);
   await click("Perspective");
+  await page.keyboard.press("Escape");
   results.push("shared stage coordinates");
   const dimmer = page.getByRole("region", { name: "Dimmer", exact: true });
   await button("50%", dimmer).click();
@@ -141,7 +143,7 @@ try {
 
   const blackouts = () => sent.filter((a) => a.a === "blackout").length;
   const initial = blackouts();
-  await page.locator(".stage-heading").click();
+  await page.locator(".stage-viewport > svg").click({ position: { x: 8, y: 8 } });
   await page.keyboard.press("b");
   assert.equal(blackouts(), initial);
   await page.waitForTimeout(680);
@@ -155,7 +157,7 @@ try {
   await wait((b) => b.state.status?.blackout?.phase === "idle");
   assert.equal(blackouts(), initial + 2);
   results.push("Blackout arm, expiry, activation, safe restore");
-  await page.locator(".stage-heading").click();
+  await page.locator(".stage-viewport > svg").click({ position: { x: 8, y: 8 } });
   await page.keyboard.press("2");
   await wait(
     (b) =>
@@ -210,7 +212,7 @@ try {
   );
   results.push("interface preference persistence");
   await nav("Зал");
-  await page.locator(".stage-heading").click();
+  await page.locator(".stage-viewport > svg").click({ position: { x: 8, y: 8 } });
   await page.keyboard.press("3");
   await wait(
     (b) =>
@@ -249,7 +251,7 @@ try {
     );
     assert(
       await page
-        .locator(".quick-scenes-toggle")
+        .locator(".inspector-dock.side")
         .evaluate((e) => e.getBoundingClientRect().bottom <= innerHeight + 1),
     );
     await nav("Настройки");

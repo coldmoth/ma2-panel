@@ -56,7 +56,7 @@ try {
  assert.equal(sent.filter(a=>a.a==='aim').length,1);
  assert(Math.abs(await state(b=>b.state.history[9].pan.value)-panBefore)<2);
  results.push('Pan -110: mouse sends relative jog, <=10 Hz, stops on release');
- await page.locator(".stage-heading").click();await page.keyboard.down('ArrowRight');await page.waitForTimeout(240);await page.keyboard.up('ArrowRight');await page.waitForTimeout(250);
+ await page.locator(".stage-viewport > svg").click({ position: { x: 8, y: 8 } });await page.keyboard.down('ArrowRight');await page.waitForTimeout(240);await page.keyboard.up('ArrowRight');await page.waitForTimeout(250);
  assert(sent.filter(a=>a.a==='jog').length>count);results.push('keyboard relative jog');
  // Touch pointer follows the same hold/release path as the mouse.
  const beforeTouch=sent.filter(a=>a.a==='jog').length;
@@ -83,7 +83,7 @@ try {
   return Math.abs(bridge.state.config.fixtures.find(f=>f.id===9).x - 2.5 / roomWidth) < .00001;
  }, roomWidth);
  await page.getByLabel('Поворот, °',{exact:true}).fill('37.5');await nav('Сохранить');await wait(b=>b.state.config.fixtures.find(f=>f.id===9).rot===37.5);
- await page.getByLabel('Иконка прибора', { exact: true }).selectOption('profile');await nav('Сохранить');await wait(b=>b.state.config.fixtures.find(f=>f.id===9).icon==='profile');
+ await page.locator('.layout-icon-grid [data-icon-option="profile"]').click();await wait(b=>b.state.config.fixtures.find(f=>f.id===9).icon==='profile');
  await page.locator('.layout-geometry summary').click();
  await page.getByLabel('Ширина помещения, м',{exact:true}).fill('20');await page.getByLabel('Длина помещения, м',{exact:true}).fill('26');
  await page.getByLabel('Ширина сцены, м',{exact:true}).fill('10');await page.getByLabel('Глубина сцены, м',{exact:true}).fill('4');
@@ -104,13 +104,13 @@ try {
  // Restore only fields changed by this verification, using isolated mock config.
  await state(async b=>{await b.action({a:'layout_save',pos:[{id:9,x:.12,y:.22}]});await b.action({a:'fixture_flag',id:9,rot:0});await b.action({a:'fixture_flag',id:9,icon:'head'});});
  await page.evaluate(async hall=>{const {bridge:b}=await import(performance.getEntriesByType('resource').find(e=>/\/src\/client\.mjs/.test(e.name)).name);await b.action({a:'hall_save',hall});},initial.hall);
- await nav('Зал');assert.equal(await page.locator('.zoom-controls').count(),0);
+ await nav('Зал');assert.equal(await page.locator('.zoom-controls').count(),1);
  await page.locator('[data-fixture="9"]').click();await wait(b=>b.state.selected.includes(9));
  await state(b=>b.action({a:'master',v:73}));
  const masterActions=sent.filter(a=>a.a==='master').length;
  await nav('Приборы');await nav('Сцены');await nav('Зал');
  assert.equal(await state(b=>b.state.masterEvidence.value),73);assert.equal(sent.filter(a=>a.a==='master').length,masterActions);
- await page.locator(".stage-heading").click();await page.keyboard.press('3');await page.waitForTimeout(1900);
+ await page.locator(".stage-viewport > svg").click({ position: { x: 8, y: 8 } });await page.keyboard.press('3');await page.waitForTimeout(1900);
  assert.equal(await state(b=>b.state.masterEvidence.value),73);assert.equal(sent.filter(a=>a.a==='master').length,masterActions);
  results.push('Grandmaster stable across tabs and scene without implicit master commands');
  await state(b=>b.expireEvidence(Date.now()+10000));
@@ -126,7 +126,7 @@ try {
    await nav('Расстановка');await page.locator('[data-fixture="9"]').click();await page.screenshot({path:`screenshots/premium-v2/layout-${width}.png`,fullPage:true});
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  }
- await nav('Зал');await nav('Вид сверху');await page.screenshot({path:'screenshots/premium-v2/hall-top-1024.png',fullPage:true});await nav('Перспектива');
+ await nav('Зал');await nav('Вид');await nav('Вид сверху');await page.keyboard.press('Escape');await page.screenshot({path:'screenshots/premium-v2/hall-top-1024.png',fullPage:true});await nav('Вид');await nav('Перспектива');await page.keyboard.press('Escape');
  results.push('1440x900 and 1024x768 hall/layout screenshots; compact PAR; no bar cones');
  await page.locator('[data-fixture="9"]').click();await wait(b=>b.state.selected.includes(9));
  const bb=await page.locator('.joystick').boundingBox();await page.mouse.move(bb.x+bb.width*.9,bb.y+bb.height/2);await page.mouse.down();await page.waitForTimeout(150);

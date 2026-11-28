@@ -44,8 +44,7 @@ try {
  await page.goto(process.env.LUMA_URL||'http://127.0.0.1:5191');await wait(b=>b.ready());
  assert.equal(sent.length,0);
  assert.equal(await page.locator('.page-hall h1').count(),0);
- const shelf=page.getByRole('button',{name:/Быстрые сцены/});
- assert.equal(await shelf.getAttribute('aria-expanded'),'false');
+ assert(await page.locator('.hall-scenes-panel.side [data-hall-scene]').count()>0);
  const after=await metrics();
  assert(after.geometry.height/after.svg.height>.8);
  results.push({test:'hall uses the available plot at 1440x900',after});
@@ -67,7 +66,7 @@ try {
  // A new test readback confirms the expected values (the real desk is not connected).
  await state(b=>{const v=b.state.history[9];b.receive({live:{9:{pan:v.pan.value,tilt:v.tilt.value,dim:64}},values_meta:{live:{source:'ma2',freshness:'fresh',updated_at:Date.now()}}});});
  assert.equal(await state(b=>b.state.history[9].tilt.quality),'confirmed');
- await page.locator('.stage-heading').click();const kb=count('jog');
+ await page.locator('.stage-viewport > svg').click({ position: { x: 8, y: 8 } });const kb=count('jog');
  await page.keyboard.down('ArrowRight');await page.waitForTimeout(220);await page.keyboard.up('ArrowRight');await page.waitForTimeout(150);
  assert(count('jog')>kb);
  const remembered=await angle('Pan');
@@ -76,12 +75,13 @@ try {
  assert.equal(await angle('Pan'),remembered);assert.equal(await angle('Яркость'),64);
  await nav('Приборы');await nav('Сцены');await nav('Зал');assert.equal(await angle('Pan'),remembered);
  results.push({test:'keyboard, fixture and tab changes preserve Pan/Tilt/Dimmer'});
- const closed=await metrics();await shelf.click();const opened=await metrics();
+ const closed=await metrics();
+ await page.locator('.unselect').click();await wait(b=>b.state.selected.length===0);
+ const opened=await metrics();
  assert.deepEqual(opened.svg,closed.svg);assert.equal(opened.viewBox,closed.viewBox);
- assert(await page.locator('.quick-scenes-content .scene-card').count()>0);
- await range('Pan').focus();await page.keyboard.press('Escape');assert.equal(await shelf.getAttribute('aria-expanded'),'false');
- assert.deepEqual(await state(b=>b.state.selected),[9]);
- results.push({test:'scene overlay leaves model size and selection intact; Escape closes shelf'});
+ assert(await page.locator('.hall-scenes-panel.side [data-hall-scene]').count()>0);
+ await page.locator('[data-fixture="9"]').click();await wait(b=>b.state.selected.join(',')==='9');
+ results.push({test:'side dock switches between quick scenes and inspector without shifting model size'});
  const handle=page.getByRole('separator',{name:'Ширина инспектора'}),r=await handle.boundingBox();
  const oldJoy=(await page.locator('.joystick').boundingBox()).height,oldWheel=(await page.locator('.color-wheel').boundingBox()).width;
  await page.mouse.move(r.x+5,r.y+120);await page.mouse.down();await page.mouse.move(r.x-155,r.y+120,{steps:8});await page.mouse.up();
@@ -93,14 +93,13 @@ try {
  await page.screenshot({path:`${dir}/inspector-wide-1440.png`});
  await page.reload();await wait(b=>b.ready());await page.locator('[data-fixture="9"]').click();
  assert.equal(Number(await handle.getAttribute('aria-valuenow')),width);
- assert.equal(await shelf.getAttribute('aria-expanded'),'false');
  results.push({test:'mouse resizes inspector and controls; width survives tabs and reload',width});
  const layouts=[];
  for(const [w,h] of [[1366,768],[1024,768],[820,1180]]) {
    await page.setViewportSize({width:w,height:h});
    await page.waitForTimeout(100);
    for(const view of ['Вид сверху','Перспектива']) {
-     await nav(view);
+     await nav('Вид');await nav(view);await page.keyboard.press('Escape');
      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
      assert(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1));
      assert(await page.locator('.stage-viewport > svg').evaluate(s=>{
@@ -137,9 +136,9 @@ try {
  results.push({test:'touch movement and blur stop without queued repeats'});
  await range('Grandmaster').fill('73');await range('Grandmaster').dispatchEvent('pointerup');await page.waitForTimeout(200);
  await nav('Сцены');await nav('Зал');assert.equal(await angle('Grandmaster'),73);
- await shelf.click();const scene=page.locator('.quick-scenes-content .scene-card').first();await scene.click();await page.waitForTimeout(1800);
+ await page.locator('.unselect').click();await wait(b=>b.state.selected.length===0);
+ const scene=page.locator('.hall-scenes-panel.side [data-hall-scene]').first();await scene.click();await page.waitForTimeout(1800);
  assert(count('scene_go')>0);assert.equal(await angle('Grandmaster'),73);
- await shelf.click();
  await page.getByRole('button',{name:/Blackout/}).click();await wait(b=>b.state.status?.blackout?.phase==='active');
  await page.getByRole('button',{name:/Восстановить/}).click();await wait(b=>b.state.status?.blackout?.phase==='idle');
  results.push({test:'scene Go, Grandmaster retention and Blackout restore use existing backend'});

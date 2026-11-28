@@ -8,23 +8,46 @@ assert.equal(url.hostname, "127.0.0.1");
 const artifacts = process.env.LUMA_HALL_ARTIFACTS;
 
 const labels = {
-  en: { multiple: "Select multiple", done: "Done", groups: "Groups", cancel: "Cancel", choose: "Choose a fixture", top: "Top view", draft: "Draft selection: " },
-  ru: { multiple: "Выбрать несколько", done: "Готово", groups: "Группы", cancel: "Отмена", choose: "Уточните прибор", top: "Вид сверху", draft: "В черновике: " },
+  en: {
+    multiple: "Multi",
+    done: "Done",
+    view: "View",
+    groups: "Groups",
+    cancel: "Cancel",
+    choose: "Choose a fixture",
+    top: "Top view",
+    draft: "Draft selection: ",
+  },
+  ru: {
+    multiple: "Мульти",
+    done: "Готово",
+    view: "Вид",
+    groups: "Группы",
+    cancel: "Отмена",
+    choose: "Уточните прибор",
+    top: "Вид сверху",
+    draft: "В черновике: ",
+  },
 };
+
 const browser = await chromium.launch();
 try {
   for (const locale of ["en", "ru"]) {
     const t = labels[locale];
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, hasTouch: true });
     page.setDefaultTimeout(8000);
-    const actions = [], errors = [], acks = [];
-    let rejectNext = false, holdNext = false, deliverAck;
-    page.on("pageerror", error => errors.push(error.message));
-    await page.addInitScript(lang => localStorage.setItem("luma.language.v1", lang), locale);
-    await page.routeWebSocket("**/ws", client => {
+    const actions = [];
+    const errors = [];
+    const acks = [];
+    let rejectNext = false;
+    let holdNext = false;
+    let deliverAck;
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript((lang) => localStorage.setItem("luma.language.v1", lang), locale);
+    await page.routeWebSocket("**/ws", (client) => {
       const server = client.connectToServer();
       let heldRequest;
-      client.onMessage(frame => {
+      client.onMessage((frame) => {
         const { request_id, config_revision, blackout_epoch, ...action } = JSON.parse(frame);
         if (action.a) actions.push(action);
         if (action.a === "select_fixtures" && holdNext) {
@@ -36,7 +59,7 @@ try {
           server.send(JSON.stringify({ ...JSON.parse(frame), ids: [99999] }));
         } else server.send(frame);
       });
-      server.onMessage(frame => {
+      server.onMessage((frame) => {
         const message = JSON.parse(frame);
         if ("ok" in message) acks.push(message);
         if (heldRequest && message.request_id === heldRequest) {
@@ -45,16 +68,24 @@ try {
         } else client.send(frame);
       });
     });
-    const fixture = id => page.locator(`[data-fixture="${id}"]`);
-    const button = name => page.getByRole("button", { name, exact: true });
+
+    const fixture = (id) => page.locator(`[data-fixture="${id}"]`);
+    const button = (name) => page.getByRole("button", { name, exact: true });
     const draft = page.locator(".hall-draft");
-    const count = n => draft.getByText(t.draft + n, { exact: true }).waitFor();
-    const checked = async (id, selected) => assert.equal(await fixture(id).getAttribute("aria-pressed"), String(selected));
-    const settled = ids => page.waitForFunction(async ids => {
-      const { bridge } = await import("/src/client.mjs");
-      return bridge.state.status?.mock === true && bridge.ready() &&
-        !bridge.pending.size && !bridge.state.selecting && String(bridge.state.selected) === String(ids);
-    }, ids);
+    const count = (n) => draft.getByText(t.draft + n, { exact: true }).waitFor();
+    const checked = async (id, selected) =>
+      assert.equal(await fixture(id).getAttribute("aria-pressed"), String(selected));
+    const settled = (ids) =>
+      page.waitForFunction(async (ids) => {
+        const { bridge } = await import("/src/client.mjs");
+        return (
+          bridge.state.status?.mock === true &&
+          bridge.ready() &&
+          !bridge.pending.size &&
+          !bridge.state.selecting &&
+          String(bridge.state.selected) === String(ids)
+        );
+      }, ids);
 
     await page.goto(url.href);
     await settled([]);
@@ -78,14 +109,21 @@ try {
     assert.deepEqual(actions, []);
 
     holdNext = true;
-    const heldAck = new Promise(resolve => { deliverAck = resolve; });
+    const heldAck = new Promise((resolve) => {
+      deliverAck = resolve;
+    });
     await button(t.done).tap();
     await page.locator(".hall-apply:disabled").waitFor();
-    assert.deepEqual(await page.evaluate(async () => (await import("/src/client.mjs")).bridge.state.selected), []);
+    assert.deepEqual(
+      await page.evaluate(async () => (await import("/src/client.mjs")).bridge.state.selected),
+      [],
+    );
     assert.equal(await draft.getByRole("button", { name: t.cancel }).isDisabled(), true);
     const releaseAck = await Promise.race([
       heldAck,
-      new Promise((_, reject) => setTimeout(() => reject(new Error("Mock acknowledgement timed out")), 8000).unref()),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("Mock acknowledgement timed out")), 8000).unref(),
+      ),
     ]);
     releaseAck();
     await settled([10]);
@@ -97,7 +135,9 @@ try {
     await checked(10, true);
     await fixture(9).tap();
     await count(2);
+    await button(t.view).tap();
     await button(t.top).tap();
+    await page.keyboard.press("Escape"); // closes View popover only, keeps draft active!
     await checked(9, true);
     await checked(10, true);
     await page.setViewportSize({ width: 820, height: 1180 });
@@ -106,7 +146,7 @@ try {
     await settled([10]);
     await checked(9, false);
     await checked(10, true);
-    assert.equal(await page.locator(".inspector-toggle").getAttribute("aria-expanded"), "true");
+    await page.locator(".tactile-capsule").waitFor();
     assert.equal(actions.length, 1);
 
     await button(t.multiple).tap();
@@ -135,41 +175,52 @@ try {
     assert.deepEqual(actions.at(-1), { a: "clear" });
 
     if (artifacts && locale === "ru") await mkdir(artifacts, { recursive: true });
-    for (const [width, height] of [[1440, 900], [1024, 768], [1180, 820], [820, 1180]]) {
+    for (const [width, height] of [
+      [1440, 900],
+      [1024, 768],
+      [1180, 820],
+      [820, 1180],
+    ]) {
       await page.setViewportSize({ width, height });
-      await button(t.groups).tap();
-      const popup = page.getByRole("region", { name: t.groups, exact: true });
-      await popup.waitFor();
-      assert.equal(await popup.locator("[data-hall-group]").count() >= 3, true);
+      const strip = page.getByRole("region", { name: t.groups, exact: true });
+      await strip.waitFor();
+      assert.equal((await strip.locator("[data-hall-group]").count()) >= 4, true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      if (artifacts && locale === "ru" && width !== 1024 && width !== 1180)
+      if (artifacts && locale === "ru" && width !== 1024 && width !== 1180) {
         await page.screenshot({ path: join(artifacts, `hall-${width}x${height}.png`) });
-      await page.keyboard.press("Escape");
+      }
       await button(t.multiple).tap();
       for (const id of [9, 10]) {
         await fixture(id).focus();
         await page.keyboard.press("Enter");
       }
       await count(2);
-      if (artifacts && locale === "ru" && (width === 1024 || width === 1180))
+      if (artifacts && locale === "ru" && (width === 1024 || width === 1180)) {
         await page.screenshot({ path: join(artifacts, `hall-${width}x${height}.png`) });
+      }
       await button(t.cancel).tap();
     }
-    assert.deepEqual(actions.map(a => a.a), ["select_fixtures", "select_fixtures", "select_fixtures", "clear"]);
+    assert.deepEqual(
+      actions.map((a) => a.a),
+      ["select_fixtures", "select_fixtures", "select_fixtures", "clear"],
+    );
 
     if (locale === "ru") {
-      // Place two fixture symbols at exactly the same point in the isolated mock plan.
       await page.evaluate(async () => {
         const { bridge } = await import("/src/client.mjs");
-        const { x, y } = bridge.state.config.fixtures.find(f => f.id === 10);
+        const { x, y } = bridge.state.config.fixtures.find((f) => f.id === 10);
         await bridge.action({ a: "layout_save", pos: [{ id: 9, x, y }, { id: 10, x, y }] });
       });
-      await page.waitForFunction(() => document.querySelector('[data-fixture="9"]').getAttribute("transform") ===
-        document.querySelector('[data-fixture="10"]').getAttribute("transform"));
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-fixture="9"]').getAttribute("transform") ===
+          document.querySelector('[data-fixture="10"]').getAttribute("transform"),
+      );
       const chooser = page.getByRole("region", { name: t.choose });
       async function chooseFixture(useTouch, id) {
         const target = await fixture(10).locator("[data-hall-hit]").boundingBox();
-        const x = target.x + target.width / 2, y = target.y + target.height / 2;
+        const x = target.x + target.width / 2;
+        const y = target.y + target.height / 2;
         const before = actions.length;
         await (useTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
         await chooser.waitFor();
@@ -194,7 +245,9 @@ try {
       ]);
     }
     assert.deepEqual(errors, []);
-    console.log(`PASS ${locale}: draft toggles, delayed ACK, cancel, refusal, empty selection, rotation, both views, four viewports${locale === "ru" ? ", mouse and touch disambiguation" : ""}`);
+    console.log(
+      `PASS ${locale}: draft toggles, delayed ACK, cancel, refusal, empty selection, rotation, view popover, four viewports${locale === "ru" ? ", mouse and touch disambiguation" : ""}`,
+    );
     await page.context().close();
   }
 } finally {

@@ -51,11 +51,11 @@ try {
       await resize(sizes[0]);
       await page.goto(url.href);
       await phase("idle");
-      await page.locator(".inspector-strip").waitFor();
+      await page.locator(".hall-scenes-panel").waitFor();
       await measure("Blackout", false);
       await resize(sizes[0]);
       await page.locator('[data-fixture="9"]').click();
-      await page.locator(".inspector-dock .unselect").waitFor();
+      await page.locator(".unselect").waitFor();
       await measure("Blackout", true);
       await page.setViewportSize({ width: 1180, height: 820 });
       await button.click();
