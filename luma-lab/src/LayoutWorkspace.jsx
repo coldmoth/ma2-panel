@@ -14,10 +14,13 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Icon } from "./Icons.jsx";
+import { DesignGlyph } from "./DesignGlyphs.jsx";
 import Stage from './Stage.jsx';
 import {bridge} from './client.mjs';
-import {fixtureAngle, fixtureKind, FIXTURE_KINDS, DEFAULT_HALL} from './model.mjs';
+import {fixtureAngle, fixtureKind, DEFAULT_HALL} from './model.mjs';
 import './layout.css';
+
+const ICON_GRID_ORDER = ["bar", "head", "par", "fresnel", "profile", "washer", "generic"];
 
 const visualState = f => ({id:f.id,x:f.x ?? null,y:f.y ?? null,rot:f.rot ?? null,icon:f.icon ?? null});
 const copy = v => JSON.parse(JSON.stringify(v));
@@ -307,9 +310,64 @@ function LayoutFields({fixture:f,hall,ready,visual,gesture,onPreview,onSave,onDi
   async function save(d=draft) {
     if(d.x==='' || d.y==='' || !Number.isFinite(Number(d.x)) || !Number.isFinite(Number(d.y)) || Number(d.x)<0 || Number(d.x)>hall.w || Number(d.y)<0 || Number(d.y)>hall.d || d.rot!=='' && (!Number.isFinite(Number(d.rot)) || Math.abs(Number(d.rot))>360)){form.current.reportValidity();return;}
     if(await onSave(data(d))){setDirty(false);onPreview(null);}}
+  function pickIcon(iconKey) {
+    if (!ready || draft.icon === iconKey) return;
+    const next = { ...draft, icon: iconKey };
+    setDraft(next);
+    const valid =
+      next.x !== '' && next.y !== '' &&
+      Number(next.x) >= 0 && Number(next.x) <= hall.w &&
+      Number(next.y) >= 0 && Number(next.y) <= hall.d &&
+      (next.rot === '' || (Number.isFinite(Number(next.rot)) && Math.abs(Number(next.rot)) <= 360));
+    if (!dirty && valid) {
+      onPreview(data(next));
+      save(next);
+    } else {
+      setDirty(true);
+      if (valid) onPreview(data(next));
+    }
+  }
   const shownAngle=fixtureAngle({...f,rot:draft.rot===''?undefined:Number(draft.rot)},draft.icon,hall);
   return <form ref={form} className="layout-fields" onSubmit={e=>{e.preventDefault();save();}} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();reset();onPreview(null);}}}>
     <div className="layout-fixture-name"><b>{f.label}</b><small>ID {f.id} · {f.type}</small></div>
+    <fieldset disabled={!ready} className="layout-icon-fieldset"><legend>{t("layout.fixtureIcon")}</legend>
+      <div className="layout-icon-grid" role="radiogroup" aria-label={t("layout.fixtureIcon")}>
+        {ICON_GRID_ORDER.map((k) => {
+          const active = draft.icon === k;
+          return (
+            <button
+              key={k}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              data-icon-option={k}
+              className={`layout-icon-card ${active ? "selected" : ""}`}
+              disabled={!ready}
+              onClick={() => pickIcon(k)}
+            >
+              <span className="layout-icon-preview">
+                <DesignGlyph
+                  kind={k}
+                  variant="B"
+                  context="catalog"
+                  lit
+                  dim={active ? 95 : 75}
+                  width={k === "bar" ? 44 : 28}
+                  height={k === "bar" ? 10 : 28}
+                  style={{
+                    color: active ? "#c9b7ff" : "#9ba2bd",
+                    "--dl-solid": "#171a26",
+                    "--dl-surface": "#111420",
+                  }}
+                />
+              </span>
+              <span className="layout-icon-name">{t(`layout.iconLabel.${k}`)}</span>
+              <small className="layout-icon-desc">{t(`layout.iconDesc.${k}`)}</small>
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
     <fieldset disabled={!ready}><legend>{t("layout.positionMetres")}</legend>
       <div className="layout-xy">{[['x','X',hall.w],['y','Y',hall.d]].map(([key,label,max])=><label key={key}>{t("layout.axisMetres", { axis: label })}<input aria-label={t("layout.axisMetres", { axis: label })} type="number" min="0" max={max} step=".01" required value={draft[key]} onChange={e=>change(key,e.target.value)}/></label>)}</div>
       <small>{t("layout.origin")}</small>
@@ -321,7 +379,6 @@ function LayoutFields({fixture:f,hall,ready,visual,gesture,onPreview,onSave,onDi
       <button type="button" className="layout-align" onClick={()=>{const d={...draft,rot:fixtureAngle({...f,x:Number(draft.x)/hall.w,y:Number(draft.y)/hall.d,rot:undefined},'bar',hall)};setDraft(d);save(d);}}>{t("layout.alignWall")}</button>
       <small>{t("layout.rotationKeys")}</small>
     </fieldset>
-    <label>{t("layout.icon")}<select aria-label={t("layout.fixtureIcon")} disabled={!ready} value={draft.icon} onChange={e=>change('icon',e.target.value)}>{FIXTURE_KINDS.map(k=><option key={k} value={k}>{t(`kind.${k}`)}</option>)}</select></label>
     <div className="layout-form-actions"><button type="submit" disabled={!ready || !dirty}>{t("common.save")}</button><button type="button" disabled={!dirty} onClick={()=>{reset();onPreview(null);}}>{t("common.reset")}</button></div>
   </form>;
 }
