@@ -3,6 +3,7 @@
 Trust boundary: HTTPS, the repository's GitHub Actions app and reviewed workflows.
 No local signing key or additional runtime dependencies.
 """
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -18,16 +19,39 @@ def fingerprint(report):
     return hashlib.sha256(json.dumps(report, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
 
 
+def _utc_ts(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.astimezone(timezone.utc).timestamp()
+
+
 def check_link(check, run, repo, ident, attempt):
     if check.get('details_url') == f'https://github.com/{repo}/actions/runs/{ident}/attempts/{attempt}':
         return True
     # GitHub Actions replaces supplied details_url with its canonical check URL.
-    # Bind that check ID to the authenticated workflow's suite, not just a URL.
+    # On the commit's first workflow run, check_suite.id equals run['check_suite_id'];
+    # on later workflows for the same SHA (such as promote.yml after ci.yml), GitHub
+    # attaches POST /check-runs to the commit's primary github-actions suite instead,
+    # so we verify the check timestamp falls inside the authenticated run window.
     check_id, suite_id = check.get('id'), run.get('check_suite_id')
     suite = check.get('check_suite')
-    return (type(check_id) is int and check_id > 0 and type(suite_id) is int and suite_id > 0
-            and isinstance(suite, dict) and type(suite.get('id')) is int and suite['id'] == suite_id
-            and check.get('details_url') == f'https://github.com/{repo}/runs/{check_id}')
+    if not (type(check_id) is int and check_id > 0
+            and isinstance(suite, dict) and type(suite.get('id')) is int and suite['id'] > 0
+            and check.get('details_url') == f'https://github.com/{repo}/runs/{check_id}'):
+        return False
+    if type(suite_id) is int and suite_id > 0 and suite['id'] == suite_id:
+        return True
+    start = _utc_ts(run.get('run_started_at') or run.get('created_at'))
+    end = _utc_ts(run.get('updated_at'))
+    posted = _utc_ts(check.get('completed_at') or check.get('started_at'))
+    return (start is not None and end is not None and posted is not None
+            and start - 5 <= posted <= end + 5)
 
 
 def validate(report, tag):

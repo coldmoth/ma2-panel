@@ -131,3 +131,21 @@ def test_github_canonical_stable_check_link_requires_matching_suite(tmp_path):
     assert quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch) == data
     check['check_suite']['id'] = 18
     with pytest.raises(ValueError): quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch)
+
+
+@pytest.mark.parametrize('completed_at,ok', [
+    ('2026-11-29T08:49:17Z', True),
+    ('2026-11-29T08:48:00Z', False),
+    ('2026-11-29T08:55:00Z', False),
+])
+def test_github_promote_check_on_primary_commit_suite_uses_run_window(tmp_path, completed_at, ok):
+    data, archive, fetch, run, check = evidence(tmp_path)
+    run.update(check_suite_id=125095421555, run_started_at='2026-11-29T08:49:06Z', updated_at='2026-11-29T08:49:22Z')
+    check.update(id=141288170589, check_suite={'id': 124957282841},
+                 details_url='https://github.com/coldmoth/ma2-panel/runs/141288170589',
+                 completed_at=completed_at)
+    if ok:
+        assert quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch) == data
+    else:
+        with pytest.raises(ValueError):
+            quality.authenticate(data, data['tag'], 'coldmoth/ma2-panel', fetch)

@@ -63,3 +63,15 @@ def test_github_canonical_check_link_is_bound_to_the_same_ci_suite(tmp_path, fai
         with pytest.raises(ValueError): quality.authenticate_candidate(report, 'v3.3.2-rc.1', 'coldmoth/ma2-panel', fetch)
     else:
         assert quality.authenticate_candidate(report, 'v3.3.2-rc.1', 'coldmoth/ma2-panel', fetch) == report
+
+
+def test_github_second_ci_run_check_on_primary_suite_uses_run_window(tmp_path):
+    report, archive, fetch, run, check = evidence(tmp_path)
+    run.update(check_suite_id=125095344502, run_started_at='2026-11-29T08:48:43Z', updated_at='2026-11-29T09:01:20Z')
+    check.update(id=141291053773, check_suite={'id': 124957282841},
+                 details_url='https://github.com/coldmoth/ma2-panel/runs/141291053773',
+                 completed_at='2026-11-29T09:01:15Z')
+    assert quality.authenticate_candidate(report, 'v3.3.2-rc.1', 'coldmoth/ma2-panel', fetch) == report
+    check['completed_at'] = '2026-11-29T08:00:00Z'
+    with pytest.raises(ValueError):
+        quality.authenticate_candidate(report, 'v3.3.2-rc.1', 'coldmoth/ma2-panel', fetch)
