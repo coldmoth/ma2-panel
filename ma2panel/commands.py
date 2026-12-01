@@ -4,7 +4,7 @@ import math
 import re
 
 SIMPLE = {"scene_go", "scene_off", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "blackout", "master", "page_go", "halt", "resume"}
-FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear", "programmer_clear", "store_scene", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save",
+FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear", "programmer_clear", "store_scene", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_new", "show_save",
         "nudge", "jog", "aim", "move_start", "move", "zoom", "focus", "strobe", "preset_save", "preset_go", "preset_delete",
         "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
         "truss_save", "truss_delete",
@@ -30,14 +30,14 @@ PLAN_WRITES = (SLIDERS - {"master"}) | {"select_group", "select_fixtures", "stor
 
 
 # Status describes admission by action. Payload, target and per-line validation still run at execution.
-LINK_REQUIRED = PLAN_WRITES | {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear", "patch_apply", "rdm_identify", "show_save", "show_load", "undo"}
+LINK_REQUIRED = PLAN_WRITES | {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear", "patch_apply", "rdm_identify", "show_save", "show_load", "show_new", "undo"}
 READINESS_ACTIONS = {
     "view": {"show_status", "shows_list"},
     "plan": {"group_save", "group_delete", "layout_save", "hall_save", "fixture_flag", "scene_fade", "scene_kind_set",
              "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete",
              "focus_marker_calibrate", "focus_marker_predict",
              "truss_save", "truss_delete",
-             "show_bind", "show_open_plan", "plan_copy", "plan_editing",
+             "show_bind", "show_open_plan", "show_load", "show_new", "plan_copy", "plan_editing",
              "edit_begin", "edit_end", "fixtures_fetch", "scenes_import", "scene_delete"},
     "light": PLAN_WRITES | {"scene_slot_find", "scene_flash_ping", "highlight"},
     "general": {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear"},
@@ -382,7 +382,7 @@ def build(action: dict, cfg: dict) -> list[str]:
     if not isinstance(action, dict):
         raise ActionError("действие должно быть объектом")
     a = action.get("a")
-    if a in ("halt", "resume", "clear", "programmer_clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save", "move_start", "move", "preset_save", "preset_go",
+    if a in ("halt", "resume", "clear", "programmer_clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_new", "show_save", "move_start", "move", "preset_save", "preset_go",
              "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
              "truss_save", "truss_delete",
              "scene_flash_ping", "scene_kind_set", "chaser_create", "chaser_update",

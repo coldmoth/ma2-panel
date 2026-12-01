@@ -422,7 +422,7 @@ export class BridgeClient {
       blackout_epoch: this.state.status.blackout_epoch,
     };
     const categories = this.state.status.readiness?.actions;
-    const planBound = !["show_open_plan", "show_bind"].includes(action.a) &&
+    const planBound = !["show_open_plan", "show_bind", "show_new"].includes(action.a) &&
       (Object.hasOwn(categories?.light || {}, action.a) ||
         Object.hasOwn(categories?.plan || {}, action.a) || ["clear", "undo"].includes(action.a));
     return new Promise((resolve, reject) => {

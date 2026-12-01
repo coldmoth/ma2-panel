@@ -34,7 +34,7 @@ DEFAULT_SAFETY = {
 }
 # ponytail: ListShows formatting must be checked on MA2; both common filename and quoted forms are accepted.
 DEFAULT_MA2 = {"listshows_regex": r'(?im)"([^"\r\n]+?)"(?:\.show(?:\.gz)?)?|^\s*(.+?)\.show(?:\.gz)?\s*$|^\s*(.+?)\s+\d{1,2}:\d{2}\s+\d{1,2}\.\S+?\.\d{4}\s+\d+\s*[KMG]?B\s*$',
-               "loadshow_cmd": 'LoadShow "{name}" /nosave', "load_timeout": 120, "shows_dir": "",
+               "newshow_cmd": 'NewShow "{name}" /noconfirm /nosave', "loadshow_cmd": 'LoadShow "{name}" /nosave', "load_timeout": 120, "shows_dir": "",
                "export_cmd": 'Export Fixture 1 Thru 9999 "panel_fixtures"',
                "export_wait": 5, "export_search": ["C:/ProgramData/MA Lighting Technologies/grandma/*/importexport"],
                "showfile_regex": r'(?im)\$?SHOWFILE[ \t]*[=:][ \t]*"?([^"\r\n]+?)"?\s*$',
@@ -344,6 +344,9 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
             if safety["mode"] != "full" and any(int(i) not in fixtures for i in m[1].split(" + ")):
                 return "прибор не разрешён (allowed_fixtures)"
             return None
+        if low.startswith("newshow"):
+            valid = re.fullmatch(r'NewShow "[^"\x00-\x1f\x7f-\x9f]+"(?: /(?:noconfirm|nc|nosave|ns))*', line)
+            return None if safety.get("allow_show_load") is True and valid else "создание шоу заблокировано: allow_show_load"
         if low.startswith("loadshow"):
             valid = re.fullmatch(r'LoadShow "[^"\x00-\x1f\x7f-\x9f]+"(?: /nosave)?', line)
             return None if safety.get("allow_show_load") is True and valid else "загрузка шоу заблокирована: allow_show_load"

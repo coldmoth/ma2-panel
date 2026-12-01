@@ -96,12 +96,12 @@ HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Пози
                  "layout_save": "Расстановка",
                  "hall_save": "Форма зала", "fixture_flag": "Прибор", "beam_home": "Луч", "beam_invert": "Луч", "dmx_map": "Каналы DMX",
                  "scenes_import": "Сцены из MA2", "fixtures_fetch": "Приборы из MA2", "ma2_import": "Группы и пресеты из MA2",
-                 "show_load": "Загрузка шоу", "show_bind": "План шоу", "plan_copy": "Копия плана", "page_go": "Страница", "undo": "Откат"}
+                 "show_load": "Загрузка шоу", "show_new": "Новое шоу", "show_bind": "План шоу", "plan_copy": "Копия плана", "page_go": "Страница", "undo": "Откат"}
 HISTORY_LIGHT = {"dim", "color", "move", "jog", "nudge", "aim", "preset_go", "focus_marker_go", "focus_follow", "zoom", "focus", "strobe"}
 SCENE_PLAYBACK = {"scene_go", "scene_off"}
 LIGHT_ACTIONS = HISTORY_LIGHT | SCENE_PLAYBACK | {"blackout", "master", "bpm_set", "scene_flash_start", "scene_flash_stop", "highlight", "highlight_off", "ma2_preset_go"}
 HISTORY_DESK = {"scene_go", "scene_off", "blackout", "bpm_set", "scene_create", "chaser_create", "chaser_update",
-                "chaser_generate", "chaser_draft_commit", "scene_rename", "page_save", "group_store_ma2", "show_load",
+                "chaser_generate", "chaser_draft_commit", "scene_rename", "page_save", "group_store_ma2", "show_load", "show_new",
                 "show_bind", "plan_copy", "page_go", "programmer_clear"}
 MISSING = object()
 
@@ -220,7 +220,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                      "scene_create", "chaser_create", "chaser_update", "chaser_generate", "chaser_draft_commit",
                      "scene_rename", "scene_delete", "page_save", "scenes_import",
                      "ma2_import", "fixtures_fetch", "import_confirm_merge", "plan_copy", "show_bind",
-                     "show_open_plan", "show_load", "patch_apply", "undo"}
+                     "show_open_plan", "show_load", "show_new", "patch_apply", "undo"}
 
     def revision_token():
         # The initial show identification authenticates the catalog already
@@ -926,7 +926,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if rdm.active and a not in ("rdm_stop", "rdm_check"):
             # The search owns the desk; light/patch/show operations must not queue behind its lock (spec «Изоляция RDM»).
             return reason("rdm_active", "идёт поиск RDM; свет, патч, Identify и файлы шоу сейчас недоступны (RDM)")
-        if a in ('show_load', 'show_save') and state.get('show_file_active'):
+        if a in ('show_load', 'show_save', 'show_new') and state.get('show_file_active'):
             return reason("show_file_busy", "выполняется операция файла шоу; дождитесь результата")
         if a == "store_scene":
             return reason("scene_overwrite_disabled", "перезапись существующей сцены отключена: запишите новую сцену в пустой executor")
@@ -1014,6 +1014,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 if safety["allow_fixture_read"] is not True:
                     return reason("safety_denied", "получение приборов заблокировано: allow_fixture_read")
                 return link_block()
+            if a in {"show_load", "show_new"} and safety["allow_show_load"] is not True:
+                return reason("safety_denied", "создание или загрузка шоу заблокирована: allow_show_load")
             if a == "scenes_import":
                 return link_block()
             if a == "blackout":
@@ -3373,7 +3375,17 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 names.append(name)
         folder = Path(ma2["shows_dir"]) if ma2.get("shows_dir") else None
         local = sorted(p.name[:-8] for p in folder.glob("*.show.gz")) if folder and folder.is_dir() else []
-        state["shows"] = {"names": names, "raw_lines": reply.splitlines(), "t": time.time(), "local_names": local}
+        plan_names = set()
+        for path in (Path(config_path).parent / "shows").glob("*.json"):
+            try:
+                _, plan = read_plan(path)
+                if plan and plan.get("show"):
+                    plan_names.add(plan["show"])
+            except (OSError, ValueError):
+                continue
+        if cfg.get("show"):
+            plan_names.add(cfg["show"])
+        state["shows"] = {"plan_names": sorted(plan_names), "shows_dir_configured": bool(ma2.get("shows_dir")), "names": names, "raw_lines": reply.splitlines(), "t": time.time(), "local_names": local}
         return state["shows"]
 
     async def load_show(action, before=None, sent=None, verify=None, expected_gen=None):
@@ -3460,6 +3472,98 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         await broadcast(shown_msg())
                         state["show_load"]["state"] = "done"
                         return {"ok": True, "a": "show_load"}
+                    if current and current not in (name, previous):
+                        raise ActionError(f"MA2 сообщает другое имя шоу: {current}")
+                # ListVar every SHOW_POLL_S; while logged out look often, so a short login_failed is not missed
+                await asyncio.sleep(min(SHOW_POLL_S if link.ready else .1, max(0, deadline - time.monotonic())))
+            state["show_load"].update(state="unknown", reason="вход после загрузки не удался: проверьте пользователя panel в новом шоу"
+                                      if login_failed else "таймаут подтверждения имени шоу через ListVar"
+                                      + (" (то же имя без переподключения подтвердить нельзя)" if name == previous else ""))
+            raise ActionError(state["show_load"]["reason"])
+        except (ActionError, OSError, ValueError) as e:
+            if state["show_load"]["state"] == "loading":
+                state["show_load"].update(state="failed", reason=str(e))
+            raise
+        finally:
+            state["loading"] = None
+            await broadcast(status_msg())
+
+    async def new_show(action):
+        name = show_name(action)
+        if len(name) > 100:
+            raise ActionError("имя шоу: от 1 до 100 символов")
+        if safety["allow_show_load"] is not True:
+            raise ActionError("создание шоу заблокировано: allow_show_load", code="safety_denied")
+        if action.get("confirm_name") != name or action.get("ack_unsaved") is not True:
+            raise ActionError("подтвердите имя шоу и потерю несохранённых изменений")
+        async with action_lock:
+            if state["loading"]:
+                raise ActionError("идёт загрузка шоу", code="show_loading")
+            if link.halted or not link.ready:
+                raise ActionError(HALTED if link.halted else NO_LINK)
+            # Finish the old highlight in its original plan context, before invalidating it.
+            try:
+                await release_highlight("show_new")
+            except ActionError as e:
+                state["show_load"].update(state="failed", name=name, reason=str(e))
+                await broadcast(status_msg())
+                raise
+            state["plan_epoch"] += 1
+            invalidate_scene_offers()
+            await release_flashes()
+            state["master"] = None
+            state["read_freshness"] = dict.fromkeys(("fixtures", "ma2", "scenes"), False)
+            state["loading"] = name
+            invalidate_evidence()
+            state["show_load"] = {"state": "loading", "name": name, "reason": ""}
+            throttle.clear()
+            for session in sessions.values():
+                session["selection"], session["base"] = [], None
+            await broadcast(status_msg())
+            try:
+                cmd = ma2.get("newshow_cmd", 'NewShow "{name}" /noconfirm /nosave').format(name=name)
+                # The template must retain the name checked in this action's fresh ListShows.
+                target = re.match(r'NewShow "([^"\r\n]+)"(?: |$)', cmd)
+                if not target or target[1] != name:
+                    raise ActionError("ma2.newshow_cmd: имя не совпадает с проверенным шоу")
+                if why := guard(cmd):
+                    raise ActionError(why)
+                previous, gen0 = state["show"]["name"], link._gen
+                ok, reply = await link.send(cmd)
+                if not ok and (is_error_reply(reply) or (link.last and link.last["cmd"] == cmd and link.last["status"] == "not_sent")):
+                    raise ActionError(reply.strip() or "ошибка пульта")
+            except (ActionError, ValueError, KeyError, IndexError, TypeError, OSError) as e:
+                state["loading"] = None
+                state["show_load"].update(state="failed", reason=str(e))
+                await broadcast(status_msg())
+                raise ActionError(str(e)) from e
+        # No action_lock while awaiting relogin: halt/resume/link controls remain available.
+        deadline = time.monotonic() + float(ma2["load_timeout"])
+        login_failed = False
+        try:
+            while time.monotonic() < deadline:
+                if link.state == "login_failed":  # may be transient while MA2 loads: keep waiting, report it at the end
+                    login_failed = True
+                if link.ready and not link.halted:
+                    try:
+                        await asyncio.wait_for(identify_show(), max(0, deadline - time.monotonic()))
+                    except TimeoutError:
+                        link.close()  # a cancelled read must not leave a late reply for the next action
+                        break
+                    current = state["show"]["name"]
+                    # MA2 may still report the old show for a while; reloading the same show is accepted only after a relogin
+                    if current == name and (name != previous or link._gen != gen0):
+                        async with action_lock:
+                            await open_show_plan(name)
+                            if safety["allow_fixture_read"]:
+                                try:
+                                    await fetch_fixtures()
+                                except (ActionError, OSError, ValueError) as e:
+                                    state["show_load"]["reason"] = f"шоу загружено; приборы не получены: {e}"
+                        await broadcast(config_msg())
+                        await broadcast(shown_msg())
+                        state["show_load"]["state"] = "done"
+                        return {"ok": True, "a": "show_new", "name": name}
                     if current and current not in (name, previous):
                         raise ActionError(f"MA2 сообщает другое имя шоу: {current}")
                 # ListVar every SHOW_POLL_S; while logged out look often, so a short login_failed is not missed
@@ -3660,6 +3764,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 return {"ok": True, "a": a, **result}
             if a == "show_load":
                 return await load_show(action)
+            if a == "show_new":
+                return await new_show(action)
             if a == "show_save":
                 if safety["allow_show_save"] is not True:
                     raise ActionError("сохранение заблокировано: allow_show_save", code="safety_denied")

@@ -52,6 +52,35 @@ PROBE_COMMANDS = ["ListVar", "List Fixture", "List Group 1 Thru 999", "List Pres
                   "List Executor 1.101 Thru 1.130"]  # read-only: nothing here changes the show
 
 
+def _lan_urls(port, bind_host):
+    import socket
+    import threading
+    addresses = []
+    def add(ip):
+        if ip and not ip.startswith(("127.", "0.", "169.254.")) and ip not in addresses:
+            addresses.append(ip)
+    for target in (("192.0.2.1", 80), ("10.255.255.255", 1)):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(0.1)
+                sock.connect(target)
+                add(sock.getsockname()[0])
+        except OSError:
+            pass
+    resolved = []
+    def resolve():
+        try:
+            resolved.extend(info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
+        except OSError:
+            pass
+    worker = threading.Thread(target=resolve, daemon=True)
+    worker.start()
+    worker.join(0.1)
+    for ip in resolved[:]:
+        add(ip)
+    return [f"http://{ip}:{port}/" for ip in addresses]
+
+
 def register(app, c, is_loopback):
     HERE = c.HERE
     action_lock, broadcast, cfg, check_show, config_attrs, config_msg, config_path, errors, export_dir, export_folders, import_xml, journal, link, listing, ma2, mask, mode, password, record, run_export_probe, safe_data, safety, save_diag_json, secrets, settings, settings_path, state, throttle = c.action_lock, c.broadcast, c.cfg, c.check_show, c.config_attrs, c.config_msg, c.config_path, c.errors, c.export_dir, c.export_folders, c.import_xml, c.journal, c.link, c.listing, c.ma2, c.mask, c.mode, c.password, c.record, c.run_export_probe, c.safe_data, c.safety, c.save_diag_json, c.secrets, c.settings, c.settings_path, c.state, c.throttle
@@ -315,7 +344,7 @@ def register(app, c, is_loopback):
         if not secret_exists:
             secret = secret or password
         # Editable values go back exactly as stored: they are the owner's own settings, and the password never lives in them.
-        return {"settings": without_passwords(stored), "password_set": bool(secret),
+        return {"network": {"port": int(settings.get("port", 8781)), "bind_host": str(settings.get("host", "0.0.0.0")), "loopback_only": str(settings.get("host", "0.0.0.0")) in ("127.0.0.1", "localhost", "::1"), "lan_urls": _lan_urls(int(settings.get("port", 8781)), str(settings.get("host", "0.0.0.0")))}, "settings": without_passwords(stored), "password_set": bool(secret),
                 "defaults": {"ma2": DEFAULT_MA2, "safety": DEFAULT_SAFETY}, "path": str(settings_path),
                 "config_attrs": c.get_config_attrs()}
 

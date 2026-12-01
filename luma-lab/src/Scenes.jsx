@@ -5,6 +5,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { Popover } from "@astryxdesign/core/Popover";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Action, Range, Empty, Modal } from "./ui.jsx";
@@ -178,6 +179,22 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
 function SceneCardSettings({ scene, disabled }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [label, setLabel] = useState(scene.label || "");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pendingEdit, setPendingEdit] = useState(false);
+  const renameBlock = bridge.blockReason("scene_rename");
+  const deleteBlock = bridge.blockReason("scene_delete");
+  async function editScene(action) {
+    setPendingEdit(true);
+    try {
+      await bridge.action(action);
+      setEditing(false);
+      setConfirmDelete(false);
+      setOpen(false);
+    } catch (e) { bridge.report(e); }
+    finally { setPendingEdit(false); }
+  }
   const kind = scene.kind || "scene";
   const flashMode = scene.flash_mode || "temp";
   const kindBlock = bridge.blockReason("scene_kind_set");
@@ -193,7 +210,7 @@ function SceneCardSettings({ scene, disabled }) {
   return (
     <Popover
       isOpen={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => { setOpen(next); if (!next) { setEditing(false); setConfirmDelete(false); } }}
       placement="below"
       alignment="end"
       presentation="popover"
@@ -204,6 +221,16 @@ function SceneCardSettings({ scene, disabled }) {
       content={
         open ? (
           <div className="scene-settings-menu">
+            {editing ? <div className="scene-settings-row">
+              <TextInput label={t("scenes.menuRename")} value={label} onChange={setLabel} onEnter={() => { if (!pendingEdit && !renameBlock && label.trim() && !label.includes('"')) editScene({ a: "scene_rename", id: scene.id, label: label.trim() }); }} />
+              {label.includes('"') && <small className="field-err">{t("scenes.recordNoQuotes")}</small>}
+              <div className="scene-settings-actions"><Button size="sm" variant="primary" label={t("common.save")} isDisabled={pendingEdit || !!renameBlock || !label.trim() || label.includes('"')} onClick={() => editScene({ a: "scene_rename", id: scene.id, label: label.trim() })} />
+              <Button size="sm" variant="ghost" label={t("common.cancel")} onClick={() => setEditing(false)} /></div>
+            </div> : <Button size="sm" variant="ghost" label={t("scenes.menuRename")} isDisabled={disabled || !!renameBlock} title={errorMessage(renameBlock, t) || undefined} onClick={() => { setLabel(scene.label || ""); setEditing(true); setConfirmDelete(false); }} />}
+            {confirmDelete ? <div className="scene-settings-row">
+              <div className="scene-settings-actions"><Button size="sm" variant="destructive" label={t("scenes.menuConfirmRemove")} isDisabled={pendingEdit || !!deleteBlock} onClick={() => editScene({ a: "scene_delete", id: scene.id, desk: false })} />
+              <Button size="sm" variant="ghost" label={t("common.cancel")} onClick={() => setConfirmDelete(false)} /></div>
+            </div> : <Button size="sm" variant="destructive" label={t("scenes.menuRemove")} isDisabled={disabled || !!deleteBlock} title={errorMessage(deleteBlock, t) || undefined} onClick={() => { setConfirmDelete(true); setEditing(false); }} />}
             <div className="scene-settings-row">
               <span>{t("scenes.cardSettings")}</span>
               <SegmentedControl
@@ -240,8 +267,8 @@ function SceneCardSettings({ scene, disabled }) {
       <button
         type="button"
         className="scene-card-gear"
-        disabled={disabled || !!kindBlock}
-        title={errorMessage(kindBlock, t) ?? t("scenes.cardSettings")}
+        disabled={disabled}
+        title={t("scenes.cardSettings")}
         aria-label={t("scenes.cardSettings")}
         aria-expanded={open}
       >

@@ -113,6 +113,10 @@ class MockMA2:
                     attrs['dim'] *= 0 if self.native_blackout else self.grand_master / 100
         return values
 
+    def _next_sim_seq(self):
+        self.sim_ltp_seq = getattr(self, 'sim_ltp_seq', 0) + 1
+        return self.sim_ltp_seq
+
     def configure_simulation(self, config):
         """Synthetic fixture-space output; never DMX or evidence from a console."""
         self.simulation = {f['id']: {'dim': 0, 'rgb': [100, 100, 100], 'pan': 50, 'tilt': 50,
@@ -124,6 +128,9 @@ class MockMA2:
         self.sim_cmy = False
         self.sim_selection = []
         self.sim_programmer = {}
+        self.sim_ltp_seq = 0
+        self.sim_prog_order = {}
+        self.sim_active_order = {}
         self.sim_scenes = {}
         self.sim_active = {}
         self.sim_master = 100
@@ -138,17 +145,26 @@ class MockMA2:
             self.sim_scenes[scene['exec']] = look
             if scene['exec'] in self.running:
                 self.sim_active[scene['exec']] = copy.deepcopy(look)
+                self.sim_active_order[scene['exec']] = self._next_sim_seq()
 
     def simulation_output(self, master=True):
         output = copy.deepcopy(self.simulation)
-        for look in self.sim_active.values():
+        attr_order = {}
+        active_order = getattr(self, 'sim_active_order', {})
+        prog_order = getattr(self, 'sim_prog_order', {})
+        for ex, look in self.sim_active.items():
+            order = active_order.get(ex, 0)
             for fid, values in look.items():
                 if fid in output:
-                    output[fid].update(copy.deepcopy(values))
+                    for attr, val in values.items():
+                        if order >= attr_order.get((fid, attr), 0):
+                            output[fid][attr] = copy.deepcopy(val)
+                            attr_order[(fid, attr)] = order
         for ex in list(self.running):
             ch = self.chaser_execs.get(ex)
             if not ch or not ch['steps']:
                 continue
+            order = active_order.get(ex, 0)
             steps = ch['steps']
             beats = max(0.0, self.clock() - ch['started_at']) * self.speed_bpm / 60.0
             n, frac = int(beats), beats % 1
@@ -165,14 +181,22 @@ class MockMA2:
             for fid, vals in current.items():
                 if fid not in output: continue
                 for attr, value in vals.items():
+                    if order < attr_order.get((fid, attr), 0):
+                        continue
                     old = previous.get(fid, {}).get(attr, value)
                     if fade and frac < fade and attr in ('dim', 'rgb', 'pan', 'tilt'):
                         t = frac / fade
                         value = ([a + (b-a)*t for a, b in zip(old, value)] if isinstance(value, list) and isinstance(old, list) else old + (value-old)*t)
                     output[fid][attr] = copy.deepcopy(value)
+                    attr_order[(fid, attr)] = order
         for fid, values in self.sim_programmer.items():
             if fid in output:
-                output[fid].update(copy.deepcopy(values))
+                for attr, val in values.items():
+                    order = prog_order.get((fid, attr))
+                    if order is None or order >= attr_order.get((fid, attr), 0):
+                        output[fid][attr] = copy.deepcopy(val)
+                        if order is not None:
+                            attr_order[(fid, attr)] = order
         for mode, look in self.flash_active.values():
             if mode == 'flash':
                 for fid, values in output.items():
@@ -241,9 +265,12 @@ class MockMA2:
             self.sim_selection = [fid for fid in ids if fid in self.simulation]
         elif text == 'ClearAll':
             self.sim_programmer.clear()
+            self.sim_prog_order.clear()
             self.sim_selection = []
         elif text.startswith('Fixture Thru At 0'):
+            seq = self._next_sim_seq()
             self.sim_programmer = {fid: {'dim': 0} for fid in self.simulation}
+            self.sim_prog_order = {(fid, 'dim'): seq for fid in self.simulation}
             self.sim_fade = None
         elif m := re.match(r'(?:Master \S+|SpecialMaster 2\.1) At ([\d.]+)', text):
             self.sim_master = float(m[1])
@@ -275,33 +302,40 @@ class MockMA2:
             self.sim_scenes.pop(ex, None)
             self.sim_cues.pop(ex, None)
             self.sim_active.pop(ex, None)
+            self.sim_active_order.pop(ex, None)
             self.chaser_execs.pop(ex, None)
         elif m := re.match(r'StoreLook Executor (\S+)', text):
             self.sim_scenes[m[1]] = self.simulation_output(master=False)
         elif text.startswith('Off Executor 0.1.1 Thru'):
             self.sim_active.clear()
+            self.sim_active_order.clear()
             self.sim_fade = None
         elif m := re.match(r'Goto Cue (\d+) Executor (\S+)', text):
             cue_num, ex = int(m[1]), m[2]
             if ex in self.sim_cues and cue_num in self.sim_cues[ex] and ex not in self.chaser_execs:
                 self.sim_active.pop(ex, None)
                 self.sim_active[ex] = copy.deepcopy(self.sim_cues[ex][cue_num])
+                self.sim_active_order[ex] = self._next_sim_seq()
                 self.sim_fade = (time.monotonic(), duration, before) if duration else None
             elif ex in self.chaser_execs:
                 return
             else:
                 self.sim_active.pop(ex, None)
                 self.sim_active[ex] = copy.deepcopy(self.sim_scenes.get(ex, {}))
+                self.sim_active_order[ex] = self._next_sim_seq()
                 self.sim_fade = (time.monotonic(), duration, before) if duration else None
         elif m := re.match(r'Go Executor (\S+)', text):
             if m[1] in self.chaser_execs:
                 self.sim_active.pop(m[1], None)
+                self.sim_active_order[m[1]] = self._next_sim_seq()
                 return
             self.sim_active.pop(m[1], None)  # the most recently started look owns overlapping attributes
             self.sim_active[m[1]] = copy.deepcopy(self.sim_scenes.get(m[1], {}))
+            self.sim_active_order[m[1]] = self._next_sim_seq()
             self.sim_fade = (time.monotonic(), duration, before) if duration else None
         elif m := re.match(r'Off Executor (\S+)', text):
             self.sim_active.pop(m[1], None)
+            self.sim_active_order.pop(m[1], None)
             if duration:
                 self.sim_fade = (time.monotonic(), duration, before)
         elif m := re.match(r'(?:At|Attribute "([^"\n]+)" At) ([+-] )?(-?[\d.]+)', text):
@@ -315,18 +349,21 @@ class MockMA2:
                         value = (float(m[3]) - spec['min']) / (spec['max'] - spec['min']) * 100
                     break
             current = self.simulation_output(master=False)
+            seq = self._next_sim_seq()
             for fid in self.sim_selection:
                 target = self.sim_programmer.setdefault(fid, {})
                 if attr in ('r', 'g', 'b'):
-                    rgb = list(target.get('rgb', current[fid]['rgb']))
+                    rgb = list(current[fid]['rgb'])
                     rgb['rgb'.index(attr)] = value
                     target['rgb'] = rgb
+                    self.sim_prog_order[(fid, 'rgb')] = seq
                 elif attr in current[fid]:
                     delta = value
                     if m[2] and attr in ('pan', 'tilt'):
                         spec = self.sim_attrs.get(attr, {'min': 0, 'max': 100})
                         delta = value / (spec['max'] - spec['min']) * 100
                     target[attr] = max(0, min(100, current[fid][attr] + delta * (-1 if m[2] == '- ' else 1) if m[2] else value))
+                    self.sim_prog_order[(fid, attr)] = seq
             self.sim_fade = (time.monotonic(), duration, before) if duration else None
 
     async def _handle(self, reader, writer):
@@ -391,6 +428,12 @@ class MockMA2:
             return "Error: login failed\r\n"
         if text.lower().startswith("login"):
             return f"Logged in as User '{self.user}'\r\n[Channel]>"
+        if m := re.fullmatch(r'NewShow "([^"\r\n]+)"(?: /(?:noconfirm|nc|nosave|ns))*', text):
+            self.show_name = m[1]
+            if m[1] not in self.shows:
+                self.shows.append(m[1])
+            self.running.clear()
+            return "OK\r\n[Channel]>"
         if m := re.fullmatch(r'LoadShow "([^"\r\n]+)" /nosave', text):
             if m[1] not in self.shows:
                 return "Error: unknown show\r\n[Channel]>"

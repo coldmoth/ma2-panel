@@ -13,6 +13,8 @@ import { Action, ErrorDetails } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
 import { bridge } from "./client.mjs";
+import ShowsSettings from "./ShowsSettings.jsx";
+import { qrSvgPath } from "./qr.mjs";
 import { errorMessage } from "./errors.mjs";
 import {
   formatExecRange,
@@ -551,6 +553,26 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
   );
 }
 
+function TabletAccessCard({ settingsData, isMock }) {
+  const { t } = useLanguage();
+  const [selected, setSelected] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const rawNetwork = settingsData?.network;
+  const network = rawNetwork && (!isMock || (Array.isArray(rawNetwork.lan_urls) && rawNetwork.lan_urls.length > 0))
+    ? rawNetwork
+    : (isMock ? { port: Number(window.location.port) || 5178, bind_host: "0.0.0.0", loopback_only: false, lan_urls: [window.location.origin + "/"] } : {});
+  const urls = Array.isArray(network.lan_urls) ? network.lan_urls : [];
+  const url = urls[selected] || urls[0];
+  let qr = null;
+  try { if (url) qr = qrSvgPath(url); } catch { /* URL too long for QR */ }
+  return <Card variant="default" padding={4} className="prep-card"><h3>{t("settings.qrTitle")}</h3>
+    {(network.loopback_only || !url) && <Banner status="warning" title={t("settings.qrUnavailable")} />}
+    {url && <div className="qr-access-grid">{qr && <svg className="qr-plate" viewBox={`${-4} ${-4} ${qr.size + 8} ${qr.size + 8}`} shapeRendering="crispEdges" aria-label={t("settings.qrTitle")}><rect x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} fill="white"/><path d={qr.d} fill="black"/></svg>}
+      <div><div className="qr-url-row"><code>{url}</code><Button size="sm" variant="secondary" label={copied ? t("settings.qrCopied") : t("settings.qrCopy")} onClick={async () => { try { await navigator.clipboard.writeText(url); setCopied(true); } catch { setCopied(false); } }} /></div>
+      {urls.length > 1 && <div className="qr-url-pills">{urls.map((item, index) => <button type="button" key={item} aria-pressed={index === selected} onClick={() => { setSelected(index); setCopied(false); }}>{item}</button>)}</div>}</div></div>}
+  </Card>;
+}
+
 function ConnectionSafetySection({ state, isMock, settingsData, settingsError, bridgeVersion, isLocal, onSaved, onOpenWizard }) {
   const { t } = useLanguage();
   const hostId = useId();
@@ -809,6 +831,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
       </div>
       {state.status?.mock && <div className="inline-notice">{t("settings.mockHint")}</div>}
 
+      <TabletAccessCard settingsData={settingsData} isMock={isMock} />
       <section className="settings-section">
         <div className="settings-section-title">
           <Icon name="link" />
@@ -1031,6 +1054,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
                 );
               })}
             </div>
+            <Collapsible trigger={t("settings.advancedRestrictions")} defaultIsOpen={false}><div className="safety-allowlists-inner">
             {showAllowlists && (
               <div className="access-scope-block">
                 <div className="access-scope-head">
@@ -1136,11 +1160,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
                 />
               </div>
             )}
-            <Collapsible
-              trigger={t("settings.fineGrainedPermissions")}
-              defaultIsOpen={false}
-              className="safety-collapsible"
-            >
+
               <div className="safety-flags-grid">
                 {SAFETY_FLAGS.map((flag) => (
                   <div className="settings-row" key={flag}>
@@ -1160,7 +1180,7 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
                   </div>
                 ))}
               </div>
-            </Collapsible>
+            </div></Collapsible>
           </section>
 
           {saveError && <Banner status="error" title={saveError} className="prep-banner" />}
@@ -1198,8 +1218,6 @@ function ConnectionSafetySection({ state, isMock, settingsData, settingsError, b
       )}
 
       <ProgramUpdateCard isMock={isMock} bridgeVersion={bridgeVersion} isLocal={isLocal} />
-
-      <ClassicFallbackTools />
     </>
   );
 }
@@ -1395,17 +1413,33 @@ function DiagnosticsUploadCard({ isMock, isLocal }) {
       </div>
 
       {!isLocal || localOnly403 ? (
-        <Banner
-          status="info"
-          title={t("settings.diagUploadLocalOnlyTitle")}
-          description={t("settings.diagUploadLocalOnlyDesc")}
-        />
+        <div className="update-card-body">
+          <Banner
+            status="info"
+            title={t("settings.diagUploadLocalOnlyTitle")}
+            description={t("settings.diagUploadLocalOnlyDesc")}
+          />
+          <div className="diag-actions-row">
+            <a className="diag-download-btn" href="/api/diag.zip" download>
+              <Icon name="download" size={14} />
+              <span>{t("settings.diagDownloadZip")}</span>
+            </a>
+          </div>
+        </div>
       ) : isMock ? (
-        <Banner
-          status="info"
-          title={t("settings.diagUploadMockTitle")}
-          description={t("settings.diagUploadMockDesc")}
-        />
+        <div className="update-card-body">
+          <Banner
+            status="info"
+            title={t("settings.diagUploadMockTitle")}
+            description={t("settings.diagUploadMockDesc")}
+          />
+          <div className="diag-actions-row">
+            <a className="diag-download-btn" href="/api/diag.zip" download>
+              <Icon name="download" size={14} />
+              <span>{t("settings.diagDownloadZip")}</span>
+            </a>
+          </div>
+        </div>
       ) : (
         <div className="update-card-body">
           <TextArea
@@ -1431,7 +1465,7 @@ function DiagnosticsUploadCard({ isMock, isLocal }) {
             }
             title={statusText}
           />
-          <div className="prep-actions-row">
+          <div className="diag-actions-row">
             <Button
               type="button"
               variant="primary"
@@ -1441,15 +1475,21 @@ function DiagnosticsUploadCard({ isMock, isLocal }) {
               isDisabled={busy || cannotSend}
               onClick={sendReport}
             />
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              label={t("settings.diagUploadRefreshBtn")}
-              isLoading={loading}
-              isDisabled={busy || loading}
-              onClick={loadStatus}
-            />
+            <a className="diag-download-btn" href="/api/diag.zip" download>
+              <Icon name="download" size={14} />
+              <span>{t("settings.diagDownloadZip")}</span>
+            </a>
+            {(waiting || statusError) && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                label={t("settings.diagUploadRefreshBtn")}
+                isLoading={loading}
+                isDisabled={busy || loading}
+                onClick={loadStatus}
+              />
+            )}
           </div>
         </div>
       )}
@@ -1511,472 +1551,16 @@ function DiagnosticsSection({ state, isLocal }) {
     }
   }
 
-  const recentErrors = Array.isArray(diag?.errors) ? diag.errors.slice(0, 15) : [];
-  const rawLines = Array.isArray(diag?.raw) ? diag.raw.slice(-25).reverse() : [];
-
-  return (
-    <>
-      <div className="section-heading">
-        <div>
-          <h2>{t("common.diagnostics")}</h2>
-          <p>{t("settings.nativeDiagnosticsHint")}</p>
-        </div>
-        <div className="button-row">
-          <Action type="button" disabled={loading} onClick={refresh}>
-            <Icon name="reset" size={14} />
-            {t("settings.diagRefresh")}
-          </Action>
-          <Action
-            type="button"
-            disabled={linkTesting || !isLocal}
-            title={!isLocal ? t("settings.loopbackOnlyAction") : undefined}
-            onClick={runLinkTest}
-          >
-            <Icon name="search" size={14} />
-            {linkTesting ? t("settings.linkTesting") : t("settings.testLink")}
-          </Action>
-          <a className="diag-download-btn" href="/api/diag.zip" download>
-            <Icon name="download" size={14} />
-            <span>{t("settings.diagDownloadZip")}</span>
-          </a>
-        </div>
-      </div>
-
-      <ErrorDetails error={state.error} />
-      {loadError && <div className="record-scene-err" role="alert">{loadError}</div>}
-
-      {diag && (
-        <section className="settings-section">
-          <div className="native-status-grid">
-            <div className="native-status-card">
-              <small>{t("settings.diagVersion")}</small>
-              <strong>{diag.version || "—"}</strong>
-              <span>{t("settings.diagMode", { mode: diag.mode || "—" })}</span>
-            </div>
-            <div className="native-status-card">
-              <small>{t("settings.diagTarget")}</small>
-              <strong>{diag.host || "—"}</strong>
-              <span>{diag.ma2 || "—"} · {diag.user || "—"}</span>
-            </div>
-            <div className="native-status-card">
-              <small>{t("settings.diagLastCmd")}</small>
-              <strong>{diag.last?.cmd || "—"}</strong>
-              <span>{diag.last?.status || t("settings.diagNoReply")}</span>
-            </div>
-          </div>
-          {linkTestResult && (
-            <div className="link-test-result" role="status">
-              <b>{t("settings.linkTestResultTitle", { target: linkTestResult.target || "—" })}</b>
-              <p>
-                {typeof linkTestResult.bare_connect === "string"
-                  ? linkTestResult.bare_connect
-                  : linkTestResult.bare_connect?.end || "OK"}
-              </p>
-            </div>
-          )}
-        </section>
-      )}
-
-      <DiagnosticsUploadCard isMock={state.status?.mock === true} isLocal={isLocal} />
-
-      <section className="settings-section">
-        <div className="settings-section-title">
-          <Icon name="info" />
-          <div>
-            <h3>{t("settings.diagErrorsTitle")} ({recentErrors.length})</h3>
-            <p>{t("settings.diagErrorsHint")}</p>
-          </div>
-        </div>
-        {recentErrors.length === 0 ? (
-          <p className="muted">{t("settings.diagNoErrors")}</p>
-        ) : (
-          <ul className="diag-log-list">
-            {recentErrors.map((entry, idx) => (
-              <li key={idx} className="diag-log-item err">
-                <time>{entry.t || "—"}</time>
-                <span>{typeof entry === "string" ? entry : entry.msg || entry.err || JSON.stringify(entry)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="settings-section">
-        <div className="settings-section-title">
-          <Icon name="layers" />
-          <div>
-            <h3>{t("settings.diagCommandsTitle")} ({logEntries.length})</h3>
-            <p>{t("settings.diagCommandsHint")}</p>
-          </div>
-        </div>
-        {logEntries.length === 0 ? (
-          <p className="muted">{t("settings.diagNoCommands")}</p>
-        ) : (
-          <ul className="diag-log-list">
-            {logEntries.map((entry, idx) => (
-              <li key={idx} className={`diag-log-item ${entry.ok === false ? "err" : "ok"}`}>
-                <time>{entry.t || "—"}</time>
-                <b>{entry.a || "—"}</b>
-                <span>{entry.err || (typeof entry.what === "string" ? entry.what : entry.what ? JSON.stringify(entry.what) : "OK")}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="settings-section">
-        <details className="diag-raw-details">
-          <summary>{t("settings.diagRawReplies")} ({rawLines.length})</summary>
-          {rawLines.length === 0 ? (
-            <p className="muted">{t("settings.diagNoRaw")}</p>
-          ) : (
-            <pre className="diag-raw-pre">
-              {rawLines.map((row) => formatRawReply(row)).join("\n")}
-            </pre>
-          )}
-        </details>
-      </section>
-
-      <ClassicFallbackTools />
-    </>
-  );
-}
-
-function PreparationSection({ state }) {
-  const { t } = useLanguage();
-  const [busyAction, setBusyAction] = useState("");
-  const [notice, setNotice] = useState("");
-  const [err, setErr] = useState("");
-  const [fadeDraft, setFadeDraft] = useState(state.config?.scene_fade ?? 0);
-  const [renamingId, setRenamingId] = useState(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
-
-  useEffect(() => {
-    setFadeDraft(state.config?.scene_fade ?? 0);
-  }, [state.config?.scene_fade]);
-
-  const deskShow = state.status?.readiness?.show?.name || null;
-  const showState = state.status?.readiness?.show?.state || "pending";
-  const planShow = state.config?.show || "—";
-  const fixtures = state.config?.fixtures || [];
-  const scenes = state.config?.scenes || [];
-
-  const identifyBlock = bridge.blockReason("show_identify");
-  const bindBlock = bridge.blockReason("show_bind");
-  const fetchBlock = bridge.blockReason("fixtures_fetch");
-  const importScenesBlock = bridge.blockReason("scenes_import");
-  const fadeBlock = bridge.blockReason("scene_fade");
-  const renameBlock = bridge.blockReason("scene_rename");
-  const deleteBlock = bridge.blockReason("scene_delete");
-
-  async function runPrep(key, payload, successMessage) {
-    if (busyAction) return;
-    setBusyAction(key);
-    setNotice("");
-    setErr("");
-    try {
-      const res = await bridge.action(payload);
-      if (typeof successMessage === "function") {
-        setNotice(successMessage(res));
-      } else if (successMessage) {
-        setNotice(successMessage);
-      }
-      return res;
-    } catch (e) {
-      setErr(e.err || errorMessage(e, t) || e.message || String(e));
-      return null;
-    } finally {
-      setBusyAction("");
-    }
-  }
-
-  async function saveRename(scene) {
-    const trimmed = renameDraft.trim();
-    if (!trimmed) return;
-    if (trimmed.includes('"')) {
-      setErr(t("scenes.recordNoQuotes"));
-      return;
-    }
-    const ok = await runPrep(
-      `rename:${scene.id}`,
-      { a: "scene_rename", id: scene.id, label: trimmed },
-      t("settings.prepSceneRenamed", { name: trimmed }),
-    );
-    if (ok) {
-      setRenamingId(null);
-      setRenameDraft("");
-    }
-  }
-
-  async function confirmDelete(scene) {
-    const ok = await runPrep(
-      `delete:${scene.id}`,
-      { a: "scene_delete", id: scene.id, desk: false },
-      t("settings.prepSceneDeleted", { name: scene.label || scene.exec }),
-    );
-    if (ok) setConfirmDeleteId(null);
-  }
-
-  const showBadgeVariant = showState === "matched" ? "success" : showState === "pending" ? "warning" : "error";
-  const showBadgeLabel = showState === "matched"
-    ? t("shell.showMatched")
-    : showState === "pending"
-      ? t("settings.statusShowPending")
-      : t("settings.prepShowMismatch");
-  const alreadyBound = Boolean(deskShow && deskShow === state.config?.show);
-  const fadeChanged = Number(fadeDraft) !== Number(state.config?.scene_fade ?? 0);
-
-  return (
-    <>
-      <div className="section-heading">
-        <div>
-          <h2>{t("common.preparation")}</h2>
-          <p>{t("settings.prepHint")}</p>
-        </div>
-      </div>
-
-      {notice && <Banner status="success" title={notice} className="prep-banner" />}
-      {err && <Banner status="error" title={err} className="prep-banner" />}
-
-      <Card variant="default" padding={4} className="prep-card">
-        <div className="prep-card-head">
-          <div className="settings-section-title">
-            <Icon name="fixtures" />
-            <div>
-              <h3>{t("settings.prepShowCardTitle")}</h3>
-              <p>{t("settings.prepShowCardHint")}</p>
-            </div>
-          </div>
-          <Badge variant={showBadgeVariant} label={showBadgeLabel} />
-        </div>
-
-        <div className="native-status-grid">
-          <div className="native-status-card">
-            <small>{t("settings.statusShow")}</small>
-            <strong className={showState === "matched" ? "badge-ok" : "badge-warn"}>
-              {deskShow || t("settings.statusShowPending")}
-            </strong>
-            <span>{t(bridge.connectionKey())}</span>
-          </div>
-          <div className="native-status-card">
-            <small>{t("settings.prepLocalPlanLabel")}</small>
-            <strong>{planShow}</strong>
-            <span>{t("settings.prepFixturesCount", { count: fixtures.length })}</span>
-          </div>
-          <div className="native-status-card">
-            <small>{t("nav.scenes")}</small>
-            <strong>{t("settings.prepScenesCount", { count: scenes.length })}</strong>
-            <span>{t("settings.prepFadeSummary", { fade: state.config?.scene_fade ?? 0 })}</span>
-          </div>
-        </div>
-
-        <div className="prep-actions-row">
-          <Button
-            label={t("settings.prepCheckShow")}
-            variant="secondary"
-            size="sm"
-            isDisabled={Boolean(busyAction) || Boolean(identifyBlock)}
-            isLoading={busyAction === "show_identify"}
-            tooltip={errorMessage(identifyBlock, t) || undefined}
-            onClick={() => runPrep("show_identify", { a: "show_identify" }, t("settings.prepShowChecked"))}
-          />
-          <Button
-            label={t("settings.prepBindPlan")}
-            variant="secondary"
-            size="sm"
-            isDisabled={Boolean(busyAction) || Boolean(bindBlock) || !deskShow || alreadyBound}
-            isLoading={busyAction === "show_bind"}
-            tooltip={
-              errorMessage(bindBlock, t) ||
-              (alreadyBound ? t("shell.showMatched") : !deskShow ? t("settings.statusShowPending") : undefined)
-            }
-            onClick={() =>
-              runPrep(
-                "show_bind",
-                { a: "show_bind", name: deskShow, confirm: true },
-                t("settings.prepPlanBound", { show: deskShow }),
-              )
-            }
-          />
-          <Button
-            label={t("settings.prepFetchFixtures")}
-            variant="primary"
-            size="sm"
-            isDisabled={Boolean(busyAction) || Boolean(fetchBlock)}
-            isLoading={busyAction === "fixtures_fetch"}
-            tooltip={errorMessage(fetchBlock, t) || undefined}
-            onClick={() =>
-              runPrep("fixtures_fetch", { a: "fixtures_fetch" }, (res) =>
-                t("settings.prepFixturesFetched", { count: res?.total ?? res?.added ?? fixtures.length }),
-              )
-            }
-          />
-        </div>
-      </Card>
-
-      <Card variant="default" padding={4} className="prep-card">
-        <div className="prep-card-head">
-          <div className="settings-section-title">
-            <Icon name="scenes" />
-            <div>
-              <h3>{t("settings.prepScenesCardTitle")}</h3>
-              <p>{t("settings.prepScenesCardHint")}</p>
-            </div>
-          </div>
-          <Badge variant="neutral" label={String(scenes.length)} />
-        </div>
-
-        <div className="prep-scenes-toolbar">
-          <Button
-            label={t("settings.prepImportScenes")}
-            variant="primary"
-            size="sm"
-            isDisabled={Boolean(busyAction) || Boolean(importScenesBlock)}
-            isLoading={busyAction === "scenes_import"}
-            tooltip={errorMessage(importScenesBlock, t) || undefined}
-            onClick={() =>
-              runPrep("scenes_import", { a: "scenes_import" }, (res) =>
-                t("settings.prepScenesImported", {
-                  added: res?.added ?? 0,
-                  total: res?.total ?? scenes.length,
-                }),
-              )
-            }
-          />
-          <div className="prep-fade-control">
-            <NumberInput
-              label={t("scenes.fade")}
-              value={fadeDraft}
-              min={0}
-              max={30}
-              step={0.5}
-              units={t("common.secondsUnit")}
-              size="sm"
-              width={176}
-              isDisabled={Boolean(busyAction) || Boolean(fadeBlock)}
-              onChange={(value) => setFadeDraft(Math.max(0, Math.min(30, Number(value) || 0)))}
-            />
-            <Button
-              label={t("common.apply")}
-              variant="secondary"
-              size="sm"
-              isDisabled={Boolean(busyAction) || Boolean(fadeBlock) || !fadeChanged}
-              isLoading={busyAction === "scene_fade"}
-              tooltip={errorMessage(fadeBlock, t) || undefined}
-              onClick={() =>
-                runPrep(
-                  "scene_fade",
-                  { a: "scene_fade", fade: Number(fadeDraft) || 0 },
-                  t("settings.prepFadeSaved", { fade: Number(fadeDraft) || 0 }),
-                )
-              }
-            />
-          </div>
-        </div>
-
-        {scenes.length === 0 ? (
-          <p className="muted prep-empty">{t("settings.prepNoScenes")}</p>
-        ) : (
-          <div className="prep-scenes-list">
-            {scenes.map((scene, index) => {
-              const label = scene.label || t("scenes.unnamed", { index: index + 1 });
-              const isRenaming = renamingId === scene.id;
-              const isConfirmingDelete = confirmDeleteId === scene.id;
-              return (
-                <div className="prep-scene-row" key={scene.id}>
-                  <div className="prep-scene-main">
-                    <Badge variant="neutral" label={scene.exec} />
-                    {isRenaming ? (
-                      <div className="prep-scene-rename">
-                        <TextInput
-                          label={t("scenes.recordName")}
-                          isLabelHidden
-                          size="sm"
-                          value={renameDraft}
-                          onChange={setRenameDraft}
-                          onEnter={() => saveRename(scene)}
-                          isDisabled={Boolean(busyAction)}
-                        />
-                        <Button
-                          label={t("common.save")}
-                          variant="primary"
-                          size="sm"
-                          isDisabled={Boolean(busyAction) || !renameDraft.trim()}
-                          isLoading={busyAction === `rename:${scene.id}`}
-                          onClick={() => saveRename(scene)}
-                        />
-                        <Button
-                          label={t("common.cancel")}
-                          variant="ghost"
-                          size="sm"
-                          isDisabled={Boolean(busyAction)}
-                          onClick={() => {
-                            setRenamingId(null);
-                            setRenameDraft("");
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <strong className="prep-scene-label">{label}</strong>
-                    )}
-                  </div>
-                  {!isRenaming && (
-                    <div className="prep-scene-actions">
-                      {isConfirmingDelete ? (
-                        <>
-                          <Button
-                            label={t("settings.prepDeleteConfirm")}
-                            variant="destructive"
-                            size="sm"
-                            isDisabled={Boolean(busyAction) || Boolean(deleteBlock)}
-                            isLoading={busyAction === `delete:${scene.id}`}
-                            onClick={() => confirmDelete(scene)}
-                          />
-                          <Button
-                            label={t("common.cancel")}
-                            variant="ghost"
-                            size="sm"
-                            isDisabled={Boolean(busyAction)}
-                            onClick={() => setConfirmDeleteId(null)}
-                          />
-                        </>
-                      ) : (
-                        <>
-                          <Button
-                            label={t("settings.prepRename")}
-                            variant="ghost"
-                            size="sm"
-                            isDisabled={Boolean(busyAction) || Boolean(renameBlock)}
-                            tooltip={errorMessage(renameBlock, t) || undefined}
-                            onClick={() => {
-                              setConfirmDeleteId(null);
-                              setRenamingId(scene.id);
-                              setRenameDraft(scene.label || "");
-                            }}
-                          />
-                          <Button
-                            label={t("settings.prepDelete")}
-                            variant="ghost"
-                            size="sm"
-                            isDisabled={Boolean(busyAction) || Boolean(deleteBlock)}
-                            tooltip={errorMessage(deleteBlock, t) || undefined}
-                            onClick={() => setConfirmDeleteId(scene.id)}
-                          />
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
-
-      <ClassicFallbackTools withEmbedded />
-    </>
-  );
+  const entries = [...(Array.isArray(diag?.errors) ? diag.errors.map(entry => ({ entry, error: true })) : []), ...logEntries.map(entry => ({ entry, error: entry.ok === false }))].sort((a, b) => String(b.entry?.t || "").localeCompare(String(a.entry?.t || ""))).slice(0, 18);
+  return <>
+    <div className="section-heading"><div><h2>{t("common.diagnostics")}</h2><p>{t("settings.nativeDiagnosticsHint")}</p></div><div className="diag-header-meta"><Badge variant="neutral" label={`${diag?.version || "—"} · ${diag?.ma2 || "—"}`} /></div></div>
+    <ErrorDetails error={state.error} />{loadError && <div role="alert">{loadError}</div>}
+    <DiagnosticsUploadCard isMock={state.status?.mock === true} isLocal={isLocal} />
+    <Card variant="default" padding={4} className="prep-card"><div className="prep-card-head"><h3>{t("settings.recentEvents")}</h3><Button size="sm" variant="secondary" label={t("settings.diagRefresh")} isLoading={loading} onClick={refresh} /></div>
+      <ul className="diag-log-list">{entries.map(({ entry, error }, idx) => <li key={idx} className={`diag-log-item ${error ? "err" : "ok"}`}><time>{entry?.t || "—"}</time><span>{typeof entry === "string" ? entry : [entry.a, entry.msg || entry.err || (typeof entry.what === "string" ? entry.what : entry.what ? JSON.stringify(entry.what) : "")].filter(Boolean).join(" · ")}</span></li>)}</ul>
+    </Card>
+    <Card variant="default" padding={4} className="prep-card"><Collapsible trigger={t("settings.emergencyTools")} defaultIsOpen={false}><Button size="sm" variant="secondary" label={t("settings.testLink")} isLoading={linkTesting} isDisabled={!isLocal} onClick={runLinkTest} />{linkTestResult && <pre>{JSON.stringify(linkTestResult, null, 2)}</pre>}<ClassicFallbackTools /></Collapsible></Card>
+  </>;
 }
 
 export default function Settings({
@@ -2196,7 +1780,7 @@ export default function Settings({
         ) : section === "diagnostics" ? (
           <DiagnosticsSection state={state} isLocal={isLocal} />
         ) : (
-          <PreparationSection state={state} />
+          <ShowsSettings state={state} isMock={mode === "mock"} isLocal={isLocal} />
         )}
         {section === "interface" && settings && (
           <p className="settings-port-note">

@@ -5786,6 +5786,12 @@ input[type="range"]:disabled {
   flex-direction: column;
   gap: 5px;
 }
+
+.scene-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .scene-settings-row > span {
   font-size: 11px;
   font-weight: 600;
@@ -6527,3 +6533,13 @@ input[type="range"]:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+.qr-access-grid { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; min-width: 0; }
+.qr-plate { width: 160px; height: 160px; flex: none; background: white; border-radius: 10px; }
+.qr-url-row, .qr-url-pills, .diag-actions-row, .prep-actions-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; min-width: 0; }
+.qr-url-row code, .qr-url-pills button { overflow-wrap: anywhere; min-width: 0; }
+.shows-list, .show-dialog-body, .safety-allowlists-inner { display: grid; gap: .75rem; min-width: 0; }
+.show-row, .prep-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; min-width: 0; }
+.show-row-main, .show-row-badges, .show-transfer-grid { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 0; }
+.show-upload-label { display: block; min-width: 0; overflow-wrap: anywhere; }
+.diag-header-meta { display: flex; flex-wrap: wrap; gap: .5rem; }

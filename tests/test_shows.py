@@ -508,3 +508,30 @@ def test_plan_selection_waits_for_active_http_operation(tmp_path):
         assert (path.read_bytes(), candidate.read_bytes()) == before
         client.portal.call(set_busy, 0)
         assert identify_plan(ws)['plan_selection']['state'] == 'loaded'
+
+
+def test_new_show_safety_confirmation_and_plan(bridge_cfg):
+    action = {'a': 'show_new', 'name': 'Fresh', 'confirm_name': 'Fresh', 'ack_unsaved': True}
+    with bridge_cfg(settings={'safety': {'mode': 'full'}}) as (ws, mock, path):
+        assert not ask(ws, action)['ok']
+        assert not any(line.startswith('NewShow') for line in mock.received)
+    with bridge_cfg(settings=SETTINGS) as (ws, mock, path):
+        for change in ({'confirm_name': ''}, {'ack_unsaved': False}):
+            assert not ask(ws, {**action, **change})['ok']
+        assert not any(line.startswith('NewShow') for line in mock.received)
+        assert ask(ws, action)['ok']
+        assert mock.show_name == 'Fresh'
+        assert json.loads(path.read_text())['show'] == 'Fresh'
+        listing = ask(ws, {'a': 'shows_list'})
+        assert 'Fresh' in listing['plan_names']
+        assert listing['shows_dir_configured'] is False
+
+
+def test_settings_network(tmp_path):
+    with tabs(tmp_path, SETTINGS) as ((a, b), mock, client, path):
+        from fastapi.testclient import TestClient
+        network = TestClient(client.app, client=('127.0.0.1', 12345)).get('/api/settings').json()['network']
+        assert isinstance(network['port'], int)
+        assert isinstance(network['bind_host'], str)
+        assert isinstance(network['loopback_only'], bool)
+        assert isinstance(network['lan_urls'], list)
