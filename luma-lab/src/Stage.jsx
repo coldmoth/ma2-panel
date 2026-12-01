@@ -1,3 +1,4 @@
+import { intersectHallBeam3D } from "./beam3d.mjs";
 import { useLanguage } from "./Language.jsx";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -171,6 +172,8 @@ export default function Stage({
   const off = offset;
   const baseViewBoxStr = stageViewBox3D(hall, camera, positioned);
   const box = (fittedViewBox || baseViewBoxStr).split(" ").map(Number);
+  const boxRef = useRef(box);
+  boxRef.current = box;
   const area = viewport.current?.getBoundingClientRect();
   const editorScale = area ? Math.min(area.width / box[2], area.height / box[3]) * z : 1;
   const touchTarget = matchMedia("(any-pointer: coarse)").matches;
@@ -265,15 +268,20 @@ export default function Stage({
     return pt.matrixTransform(geometry.current.getScreenCTM().inverse());
   }
 
+  function clampOffset(nextOff, nextZ) {
+    const [maxX, maxY] = [boxRef.current[2] * 0.55 * nextZ, boxRef.current[3] * 0.55 * nextZ];
+    return [clamp(nextOff[0], -maxX, maxX), clamp(nextOff[1], -maxY, maxY)];
+  }
+
   function zoomAround(nextZoom, anchorX = PIVOT_X, anchorY = PIVOT_Y) {
     const prevZ = zoomRef.current;
     const prevOff = offsetRef.current;
     const clampedZ = clamp(nextZoom, ZOOM_MIN, ZOOM_MAX);
     const ratio = clampedZ / prevZ;
-    const nextOff = [
+    const nextOff = clampOffset([
       anchorX - PIVOT_X - (anchorX - PIVOT_X - prevOff[0]) * ratio,
       anchorY - PIVOT_Y - (anchorY - PIVOT_Y - prevOff[1]) * ratio,
-    ];
+    ], clampedZ);
     zoomRef.current = clampedZ;
     offsetRef.current = nextOff;
     setZoom(clampedZ);
@@ -499,10 +507,9 @@ export default function Stage({
       }
       if (pointers.current.size > 2) return;
     }
-    const isRightBtn = e.pointerType !== "touch" && e.button === 2;
     const isCtrlDrag = e.pointerType !== "touch" && e.button === 0 && e.ctrlKey;
     const isOrbitTool = !top && orbitActive && e.isPrimary && (e.pointerType === "touch" || e.button === 0);
-    if ((isRightBtn || isCtrlDrag || isOrbitTool) && !pinch.current && !drag.current) {
+    if ((isCtrlDrag || isOrbitTool) && !pinch.current && !drag.current) {
       e.preventDefault();
       e.stopPropagation();
       const startCam = top ? { yaw: 0, pitch: 88 } : { ...camera3DRef.current };
@@ -549,10 +556,10 @@ export default function Stage({
         const nextZ = clamp(pinch.current.zoom * (dist / pinch.current.dist), ZOOM_MIN, ZOOM_MAX);
         const gx = (pinch.current.mid.x - PIVOT_X - pinch.current.offset[0]) / pinch.current.zoom;
         const gy = (pinch.current.mid.y - PIVOT_Y - pinch.current.offset[1]) / pinch.current.zoom;
-        const nextOff = [
+        const nextOff = clampOffset([
           mid.x - PIVOT_X - gx * nextZ,
           mid.y - PIVOT_Y - gy * nextZ,
-        ];
+        ], nextZ);
         zoomRef.current = nextZ;
         offsetRef.current = nextOff;
         setZoom(nextZ);
@@ -567,7 +574,7 @@ export default function Stage({
       const dy = e.clientY - d.client[1];
       if (Math.hypot(dx, dy) < 2 && !d.moved) return;
       d.moved = true;
-      const nextYaw = ((((d.startCam.yaw + dx * 0.45) % 360) + 540) % 360) - 180;
+      const nextYaw = ((((d.startCam.yaw - dx * 0.45) % 360) + 540) % 360) - 180;
       const nextPitch = clamp(d.startCam.pitch + dy * 0.35, 8, 88);
       const nextCam = { yaw: Number(nextYaw.toFixed(1)), pitch: Number(nextPitch.toFixed(1)) };
       camera3DRef.current = nextCam;
@@ -584,7 +591,7 @@ export default function Stage({
     d.moved = true;
     if (d.kind === "pan") {
       const q = point(e);
-      const nextOff = [d.offset[0] + q.x - d.start.x, d.offset[1] + q.y - d.start.y];
+      const nextOff = clampOffset([d.offset[0] + q.x - d.start.x, d.offset[1] + q.y - d.start.y], zoomRef.current);
       offsetRef.current = nextOff;
       setOffset(nextOff);
       return;
@@ -1022,29 +1029,10 @@ export default function Stage({
                   ? (tiltSpec.min ?? -135) + (clamp(v.tilt, 0, 100) / 100) * tiltSpan
                   : ((clamp(v.tilt, 0, 100) - 50) / 50) * 135;
               const absDeg = Math.abs(tiltDeg);
-              const effectiveDir = tiltDeg < 0 ? direction + Math.PI : direction;
-              // Physically: 0° points straight down (reach=0), reaches max horizontal throw at 90°,
-              // then shortens again past 90° as the head tilts up toward the ceiling.
-              let reach;
-              let floorSpotOpacity = 1;
-              if (absDeg < 1.5) {
-                reach = 0;
-              } else if (absDeg <= 90) {
-                reach = 0.46 * Math.sin((absDeg * Math.PI) / 180);
-                floorSpotOpacity = absDeg <= 72 ? 1 : clamp(1 - (absDeg - 72) / 22, 0, 1);
-              } else {
-                const upNorm = clamp((absDeg - 90) / Math.max(25, Math.abs(tiltSpec.max ?? 135) - 90), 0, 1);
-                reach = 0.46 * (1 - 0.72 * Math.pow(upNorm, 1.1));
-                floorSpotOpacity = 0;
-              }
-              const [tx, ty] =
-                reach === 0
-                  ? [floorX, floorY]
-                  : p(
-                      clamp(shownF.x + Math.cos(effectiveDir) * reach, 0.02, 0.98),
-                      clamp(shownF.y + Math.sin(effectiveDir) * reach, 0.02, 0.98),
-                      0,
-                    );
+              const hit = intersectHallBeam3D({ origin: { x: shownF.x, y: shownF.y, z: fz }, directionRad: direction, tiltDeg, hall });
+              if (!hit) return null;
+              const [tx, ty] = p(hit.x, hit.y, hit.z);
+              const floorSpotOpacity = 1;
               const zoomNorm = typeof v.zoom === "number" ? clamp(v.zoom, 0, 100) / 100 : 0.35;
               const dist = Math.hypot(tx - sx, ty - sy);
               const startHalf = 2.8 + zoomNorm * 5.2;
@@ -1197,7 +1185,6 @@ export default function Stage({
           aria-label={t("hall.interactivePlan")}
           data-camera-yaw={Math.round(camera.yaw)}
           data-camera-pitch={Math.round(camera.pitch)}
-          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={handleSvgPointerDown}
           onPointerMove={move}
           onPointerUp={finish}
@@ -1903,26 +1890,27 @@ export default function Stage({
                       }
                     }}
                   >
-                    <circle r="20" fill="transparent" />
+                    <circle r="16" fill="transparent" />
+                    <g data-focus-marker-visual transform={visualScale !== 1 ? `scale(${visualScale})` : undefined}>
                     {/* Subtle crosshair ticks */}
                     <path
-                      d="M 0 -19 L 0 -13 M 0 13 L 0 19 M -19 0 L -13 0 M 13 0 L 19 0"
+                      d="M 0 -12 L 0 -8 M 0 8 L 0 12 M -12 0 L -8 0 M 8 0 L 12 0"
                       stroke={color}
-                      strokeWidth={isSelected ? "2" : "1.3"}
+                      strokeWidth={isSelected ? "1.6" : "1.1"}
                       strokeOpacity={isSelected ? "0.95" : "0.6"}
                       pointerEvents="none"
                     />
                     {/* Diamond body */}
                     <polygon
-                      points="0,-14 14,0 0,14 -14,0"
+                      points="0,-8.5 8.5,0 0,8.5 -8.5,0"
                       fill="#141826"
                       fillOpacity="0.92"
                       stroke={color}
-                      strokeWidth={isSelected ? "2.4" : "1.6"}
+                      strokeWidth={isSelected ? "2" : "1.4"}
                     />
                     {isSelected && (
                       <polygon
-                        points="0,-18 18,0 0,18 -18,0"
+                        points="0,-11.5 11.5,0 0,11.5 -11.5,0"
                         fill="none"
                         stroke={color}
                         strokeWidth="1.2"
@@ -1930,22 +1918,22 @@ export default function Stage({
                         pointerEvents="none"
                       />
                     )}
-                    <g transform="translate(-6 -6)" color={color} pointerEvents="none">
-                      <Icon name={m.icon || "target"} size={12} />
+                    <g transform="translate(-4.25 -4.25)" color={color} pointerEvents="none">
+                      <Icon name={m.icon || "target"} size={8.5} />
                     </g>
                     {/* Calibrated count pill */}
-                    <g transform="translate(13 -12)" pointerEvents="none">
+                    <g transform="translate(8.5 -8.5)" pointerEvents="none">
                       <circle
-                        r="7.5"
+                        r="5.5"
                         fill={calIds.length > 0 ? color : "#262b40"}
                         stroke="#10131f"
-                        strokeWidth="1.5"
+                        strokeWidth="1.2"
                       />
                       <text
                         x="0"
-                        y="3"
+                        y="2.5"
                         textAnchor="middle"
-                        fontSize="8.5"
+                        fontSize="7"
                         fontWeight="700"
                         fill={calIds.length > 0 ? "#10131f" : "#9aa1bd"}
                       >
@@ -1955,18 +1943,19 @@ export default function Stage({
                     {/* Marker label */}
                     <text
                       x="0"
-                      y="25"
+                      y="17"
                       textAnchor="middle"
-                      fontSize="10"
+                      fontSize="8.5"
                       fontWeight={isSelected ? "700" : "600"}
                       fill={isSelected ? "#ffffff" : "#e5e8f7"}
                       stroke="#10131f"
-                      strokeWidth="3"
+                      strokeWidth="2.4"
                       paintOrder="stroke"
                       pointerEvents="none"
                     >
                       {m.label}
                     </text>
+                    </g>
                   </g>
                 );
               })}

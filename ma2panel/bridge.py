@@ -1846,6 +1846,18 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
 
     dmx_cycle = {"key": None, "index": 0, "initial": True, "seen": {}, "started": None, "seconds": None, "retry_after": {}}
 
+    def live_with_position(fixtures, dmx, maps):
+        live = live_from_dmx(fixtures, dmx, maps)
+        for fixture in fixtures:
+            if fixture["id"] not in live:
+                continue
+            pos = dmx_to_head_pos(fixture, dmx, maps, cfg)
+            if pos:
+                live[fixture["id"]].update({attr: round(deg_to_pct(attr, pos[attr], cfg), 2)
+                                             for attr in ("pan", "tilt")})
+                live[fixture["id"]].update({attr: pos[attr] for attr in ("zoom", "focus") if attr in pos})
+        return live
+
     def expire_dmx():
         before = dict(state["dmx"])
         key = (state["plan_epoch"], link._gen, tuple(dmx_intervals(cfg["fixtures"])))
@@ -1859,7 +1871,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 dmx_cycle["seen"].pop(a, None)
         changed = before != state["dmx"]
         if changed:
-            state["live"] = live_from_dmx(cfg["fixtures"], state["dmx"], cfg.get("dmx_map", {}))
+            state["live"] = live_with_position(cfg["fixtures"], state["dmx"], cfg.get("dmx_map", {}))
         return changed
 
     def dmx_diagnostics():
@@ -1876,7 +1888,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                  and not maps[k].get("unsupported") and not maps[k].get("color_unsupported")
                  and (all(maps[k].get(c) for c in "rgb")
                  or maps[k].get("dim") and not any(maps[k].get(c) for c in "rgb"))}
-        live = live_from_dmx(fixtures, fresh, maps) if link.ready and not state["loading"] else {}
+        live = live_with_position(fixtures, fresh, maps) if link.ready and not state["loading"] else {}
         read = state.get("dmx_read") or {}
         enabled = safety["allow_fixture_read"] is True and dmx_seconds > 0
         stage, reason = "output", "Свежие значения DMX доступны; отрисовка браузера отдельно не подтверждена"
@@ -2058,7 +2070,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if not dmx:
             # A bad universe backs off independently; healthy universes keep their cadence.
             dmx_cycle["retry_after"][span] = now + READ_RETRY_S
-            state["live"] = live_from_dmx(cfg["fixtures"], state["dmx"], cfg.get("dmx_map", {}))
+            state["live"] = live_with_position(cfg["fixtures"], state["dmx"], cfg.get("dmx_map", {}))
             await broadcast({"live": state["live"], "values_meta": values_meta()})
             return READ_RETRY_S if len(chunks) == 1 else pause
         dmx_cycle["retry_after"].pop(span, None)
@@ -2066,7 +2078,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         value_evidence.observe("live", True)
         retry.update(failures=0, after=0)
         dmx = state["dmx"]
-        live = live_from_dmx(cfg["fixtures"], dmx, cfg.get("dmx_map", {}))
+        live = live_with_position(cfg["fixtures"], dmx, cfg.get("dmx_map", {}))
         state["live"] = live
         await broadcast({"live": live, "values_meta": values_meta()})
         await broadcast({"dmx": {f["id"]: [dmx.get(a + i) for i in range(f.get("footprint") or 0)]

@@ -476,3 +476,20 @@ test("sceneSlot updates from server messages and clears on show switch or discon
   c.disconnected();
   assert.equal(c.state.sceneSlot, null);
 });
+
+test('scene readback remains confirmed when selecting a head', async () => {
+  const c = connected();
+  const go = c.action({a:'scene_go', id:'s1'});
+  c.receive({request_id:c.socket.sent[0].request_id, ok:true, a:'scene_go'});
+  await go;
+  const values = {dim:65, pan:50, tilt:60, rgb:[100,58,20]};
+  c.receive({live:{1:values}, values_meta:{live:{source:'ma2',freshness:'fresh',updated_at:1}}});
+  const selection = c.select([1]);
+  c.receive({request_id:c.socket.sent.at(-1).request_id, ok:true, a:'select_fixtures'});
+  await selection;
+  const displayed = displayValues(c.state, 1);
+  for (const [key, value] of Object.entries(values)) {
+    assert.deepEqual(displayed[key], value);
+    assert.equal(displayed.quality[key], 'confirmed');
+  }
+});

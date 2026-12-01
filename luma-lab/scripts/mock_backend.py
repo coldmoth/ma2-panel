@@ -53,10 +53,10 @@ def main():
         if 'pos' not in head_map.get('has', []):
             head_map['has'] = sorted(set(head_map.get('has', [])) | {'pos'})
         config_path.write_text(json.dumps(cfg_existing, ensure_ascii=False, indent=2))
-    readback = os.environ.get('LUMA_MOCK_READBACK') == '1'
+    readback = os.environ.get('LUMA_MOCK_READBACK', '1') == '1'
     settings=json.loads(settings_path.read_text());settings.update(bind='127.0.0.1',port=ports[0],simple_port=ports[1])
+    settings['dmx_seconds'] = 1 if readback else 0
     if readback:
-        settings['dmx_seconds'] = 1
         settings.setdefault('safety', {})['allow_layout_import'] = True
         cfg_live = json.loads(config_path.read_text())
         for f in cfg_live.get('fixtures', []):
@@ -85,7 +85,6 @@ def main():
         mock.sim_active={ex:mock.sim_scenes[ex] for ex in mock.running if ex in mock.sim_scenes}
         mock.cues={s['exec']:{1:{}} for s in cfg['scenes']}
         if readback:
-            from ma2panel.commands import absolute
             type_list_path = RUNTIME / 'tests' / 'list_fixturetype_3.9.60.txt'
             orig_answer = mock._answer
             def answer_with_dmx(text):
@@ -93,24 +92,10 @@ def main():
                     return f"Executing : {text}\r\n" + type_list_path.read_text(encoding='utf-8').replace('\n', '\r\n') + "[Channel]>"
                 if 'PANELDMX' in text:
                     live_cfg = json.loads(config_path.read_text())
-                    dmx_map = live_cfg.get('dmx_map', {})
-                    out = mock.simulation_output(master=True)
-                    dmx = {}
-                    for f in live_cfg.get('fixtures', []):
-                        start_addr = absolute(f.get('address'))
-                        spec = dmx_map.get(f.get('type') or '')
-                        vals = out.get(f['id'])
-                        if not start_addr or not spec or not vals:
-                            continue
-                        if spec.get('dim'):
-                            dmx[start_addr + spec['dim'] - 1] = int(round(max(0, min(100, vals['dim'])) * 2.55))
-                        rgb = vals.get('rgb') or [100, 100, 100]
-                        for idx, ch in enumerate(('r', 'g', 'b')):
-                            if spec.get(ch):
-                                dmx[start_addr + spec[ch] - 1] = int(round(max(0, min(100, rgb[idx])) * 2.55))
-                        if spec.get('shutter') and spec.get('shutter_open'):
-                            dmx[start_addr + spec['shutter'] - 1] = spec['shutter_open'][0][0]
-                    mock.dmx = dmx
+                    mock.sim_fixtures = live_cfg.get('fixtures', [])
+                    mock.sim_dmx_map = live_cfg.get('dmx_map', {})
+                    mock.sim_config_attrs = live_cfg.get('attrs', {})
+                    mock.dmx = mock._simulation_dmx()
                 return orig_answer(text)
             mock._answer = answer_with_dmx
         return mock
