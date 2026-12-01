@@ -4587,7 +4587,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         scope = action.get("scope", "selected" if replacing else "all")
                         if scope not in ("all", "selected"):
                             raise ActionError('scope: нужен "all" или "selected"')
-                        clear_after = action.get("clear_after", False if replacing else True)
+                        clear_after = action.get("clear_after", False)
                         if type(clear_after) is not bool:
                             raise ActionError("clear_after: нужно true или false")
                         old = None

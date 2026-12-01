@@ -180,8 +180,8 @@ def test_scene_create_whole_hall_without_selection_and_seamless_clear(bridge_cfg
         assert ask(ws, {"a": "clear"})["ok"]
         before = len(mock.received)
 
-        # Record scene with EMPTY selection (default scope="all", clear_after=True)
-        r = ask(ws, {"a": "scene_create", "label": "Весь зал", "page": 2, "exec": "2.150", "confirm": "2.150"})
+        # Record scene with EMPTY selection (default scope="all", explicit clear_after=True as sent by LUMA)
+        r = ask(ws, {"a": "scene_create", "label": "Весь зал", "page": 2, "exec": "2.150", "confirm": "2.150", "clear_after": True})
         assert r["ok"], r
 
         cmds = mock.received[before:]
@@ -218,7 +218,7 @@ def test_scene_create_store_mode_respects_allowed_fixtures_and_skips_goto_clear_
     with bridge_cfg(settings=settings) as (ws, mock, path):
         # Empty selection works with scope="all", restricted to allowed_fixtures=[12, 14]
         before = len(mock.received)
-        r = ask(ws, {"a": "scene_create", "label": "Store Only", "page": 2, "exec": "2.150", "confirm": "2.150"})
+        r = ask(ws, {"a": "scene_create", "label": "Store Only", "page": 2, "exec": "2.150", "confirm": "2.150", "clear_after": True})
         assert r["ok"], r
         cmds = mock.received[before:]
         assert "Fixture 12 + 14" in cmds
