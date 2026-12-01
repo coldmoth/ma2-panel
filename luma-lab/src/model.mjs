@@ -1096,3 +1096,16 @@ export function stageViewBox3D(hall = DEFAULT_HALL, camera = DEFAULT_CAMERA_3D, 
   const maxY = Math.max(...ys) + pad;
   return [minX, minY, maxX - minX, maxY - minY].map((v) => Math.round(v * 10) / 10).join(" ");
 }
+
+export function isMacPlatform(nav = typeof navigator !== "undefined" ? navigator : null) {
+  const platform = nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || "";
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
+
+export function isOrbitModifier(e, mac = isMacPlatform()) {
+  return Boolean(mac ? e?.metaKey : e?.ctrlKey);
+}
+
+export function orbitModifierLabel(mac = isMacPlatform()) {
+  return mac ? "⌘" : "Ctrl";
+}

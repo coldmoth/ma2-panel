@@ -28,6 +28,8 @@ import {
   headBeamGeometry,
   calibratedHeadIds,
   DEFAULT_HALL,
+  isOrbitModifier,
+  orbitModifierLabel,
 } from "./model.mjs";
 
 const sizes = {
@@ -101,6 +103,7 @@ export default function Stage({
   followPanWrapIds = [],
   followDisabled = false,
   followDisabledTitle = "",
+  chaserOverlay = null,
 }) {
   const { t } = useLanguage();
   const [zoom, setZoom] = useState(1);
@@ -133,6 +136,8 @@ export default function Stage({
   const pointers = useRef(new Map());
   const pinch = useRef(null);
   const pinchEndedAt = useRef(-Infinity);
+  const orbitEndedAt = useRef(-Infinity);
+  const orbitKeyLabel = orbitModifierLabel();
   const zoomRef = useRef(zoom);
   const offsetRef = useRef(offset);
   const camera3DRef = useRef(camera3D);
@@ -313,15 +318,26 @@ export default function Stage({
   }, []);
 
   function values(f) {
-    return state.status?.mock === true &&
+    const base =
+      state.status?.mock === true &&
       state.simulation?.[f.id] &&
       deskOnline(state.status) &&
       state.status.readiness?.show?.state === "matched"
-      ? {
-          ...state.simulation[f.id],
-          source: "simulation",
-        }
-      : displayValues(state, f.id);
+        ? {
+            ...state.simulation[f.id],
+            source: "simulation",
+          }
+        : displayValues(state, f.id);
+    const preview = !editing ? chaserOverlay?.previewFrame?.[f.id] : null;
+    if (preview) {
+      return {
+        ...base,
+        ...(typeof preview.dim === "number" ? { dim: preview.dim } : {}),
+        ...(Array.isArray(preview.rgb) ? { rgb: preview.rgb } : {}),
+        source: "preview",
+      };
+    }
+    return base;
   }
 
   function cancelGesture() {
@@ -392,7 +408,7 @@ export default function Stage({
 
   function begin(e, kind, f) {
     if (pinch.current || drag.current || !e.isPrimary) return;
-    if (e.pointerType !== "touch" && (e.button !== 0 || e.ctrlKey)) return;
+    if (e.pointerType !== "touch" && (e.button !== 0 || isOrbitModifier(e))) return;
     if (!top && orbitActive && kind !== "pan") return;
     if (kind !== "pan" && kind !== "marquee" && (!editing || locked)) return;
     if ((kind === "pan" || kind === "marquee") && editing && locked) return;
@@ -507,9 +523,9 @@ export default function Stage({
       }
       if (pointers.current.size > 2) return;
     }
-    const isCtrlDrag = e.pointerType !== "touch" && e.button === 0 && e.ctrlKey;
+    const isModOrbit = e.pointerType !== "touch" && e.button === 0 && isOrbitModifier(e);
     const isOrbitTool = !top && orbitActive && e.isPrimary && (e.pointerType === "touch" || e.button === 0);
-    if ((isCtrlDrag || isOrbitTool) && !pinch.current && !drag.current) {
+    if ((isModOrbit || isOrbitTool) && !pinch.current && !drag.current) {
       e.preventDefault();
       e.stopPropagation();
       const startCam = top ? { yaw: 0, pitch: 88 } : { ...camera3DRef.current };
@@ -742,6 +758,7 @@ export default function Stage({
     drag.current = null;
     setGuides([]);
     if (d.kind === "orbit" || d.kind === "follow") {
+      if (d.kind === "orbit" && d.moved) orbitEndedAt.current = performance.now();
       if (svg.current?.hasPointerCapture(e.pointerId)) {
         svg.current.releasePointerCapture(e.pointerId);
       }
@@ -903,7 +920,13 @@ export default function Stage({
 
   function choose(f, e) {
     if (performance.now() - pinchEndedAt.current < 260) return;
+    if (performance.now() - orbitEndedAt.current < 260 || isOrbitModifier(e)) return;
     if (!editing) {
+      if (chaserOverlay?.clickOrderMode && chaserOverlay?.onOrderClick) {
+        if (f.missing) return;
+        chaserOverlay.onOrderClick(f.id);
+        return;
+      }
       if (busy || f.missing || !selectable) return;
       // Keyboard activation names a single fixture. For pointer input, test the actual hit areas.
       const choices =
@@ -1156,7 +1179,7 @@ export default function Stage({
                 data-orbit-toggle=""
                 className={`stage-orbit-btn ${orbitActive ? "active" : ""}`}
                 aria-pressed={orbitActive}
-                title={t("hall.orbit3dTitle")}
+                title={t("hall.orbit3dTitle", { key: orbitKeyLabel })}
                 onClick={() => {
                   if (marqueeActive) setMarqueeActive?.(false);
                   setOrbitActive((v) => !v);
@@ -1431,6 +1454,7 @@ export default function Stage({
                         if (editing) begin(e, "move-truss", tr);
                       }}
                       onClick={(e) => {
+                        if (performance.now() - orbitEndedAt.current < 260 || isOrbitModifier(e)) return;
                         if (editing) {
                           e.stopPropagation();
                           onSelectTruss?.(tr);
@@ -1599,6 +1623,51 @@ export default function Stage({
                 );
               })}
             </g>
+            {!editing && chaserOverlay?.orderedIds?.length >= 2 && (() => {
+              const pts = chaserOverlay.orderedIds
+                .map((id) => {
+                  const fix = positioned.find((item) => item.id === id);
+                  if (!fix) return null;
+                  const shown = effectiveFixture(fix);
+                  const [x, y] = p(shown.x, shown.y, is3D ? fixtureZOf(shown) : 0);
+                  return { id, x, y };
+                })
+                .filter(Boolean);
+              if (pts.length < 2) return null;
+              const poly = pts.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
+              return (
+                <g className="chaser-order-route" data-chaser-route="true" pointerEvents="none">
+                  <polyline
+                    points={poly}
+                    fill="none"
+                    stroke="#38d6c4"
+                    strokeWidth="2"
+                    strokeOpacity="0.72"
+                    strokeDasharray="6 4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  {pts.slice(0, -1).map((a, idx) => {
+                    const b = pts[idx + 1];
+                    const dx = b.x - a.x;
+                    const dy = b.y - a.y;
+                    if (Math.hypot(dx, dy) < 18) return null;
+                    const mx = (a.x + b.x) / 2;
+                    const my = (a.y + b.y) / 2;
+                    const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                    return (
+                      <polygon
+                        key={`${a.id}-${b.id}`}
+                        points="-4,-3 4,0 -4,3"
+                        fill="#38d6c4"
+                        fillOpacity="0.9"
+                        transform={`translate(${mx.toFixed(1)} ${my.toFixed(1)}) rotate(${deg.toFixed(1)})`}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })()}
             {positioned
               .map((f) => {
                 const shownF = effectiveFixture(f);
@@ -1637,6 +1706,11 @@ export default function Stage({
                     ? Math.round(Math.abs(Math.sin(barRad)) * (w / 2) + Math.abs(Math.cos(barRad)) * (h / 2) + 12)
                     : 24;
                 const liftPx = is3D && fz > 0.05 ? Math.max(0, Math.round(floorY - sy)) : 0;
+                const chaserOrderIdx = !editing && Array.isArray(chaserOverlay?.orderedIds)
+                  ? chaserOverlay.orderedIds.indexOf(f.id)
+                  : -1;
+                const chaserInScope = !editing && Array.isArray(chaserOverlay?.scopeIds) && chaserOverlay.scopeIds.includes(f.id);
+                const chaserProbed = !editing && chaserOverlay?.highlightedId === f.id;
                 return (
                   <React.Fragment key={f.id}>
                     {is3D && fz > 0.05 && (editing || on) && (
@@ -1734,6 +1808,57 @@ export default function Stage({
                           >
                             {f.id}
                           </text>
+                        )}
+                        {chaserInScope && chaserOrderIdx < 0 && (
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r={kind === "bar" ? 20 : 17}
+                            fill="none"
+                            stroke="#38d6c4"
+                            strokeOpacity="0.6"
+                            strokeWidth="1.4"
+                            strokeDasharray="3 3"
+                            pointerEvents="none"
+                          />
+                        )}
+                        {chaserProbed && (
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r={kind === "bar" ? 24 : 20}
+                            fill="rgba(255, 184, 77, 0.14)"
+                            stroke="#ffb84d"
+                            strokeWidth="2.4"
+                            data-chaser-probe-ring={f.id}
+                            pointerEvents="none"
+                          />
+                        )}
+                        {chaserOrderIdx >= 0 && (
+                          <g
+                            transform="translate(14 -14)"
+                            data-chaser-order={chaserOrderIdx + 1}
+                            pointerEvents="none"
+                          >
+                            <circle
+                              cx="0"
+                              cy="0"
+                              r="9.5"
+                              fill={chaserProbed ? "#ffb84d" : "#38d6c4"}
+                              stroke="#0b1018"
+                              strokeWidth="1.8"
+                            />
+                            <text
+                              x="0"
+                              y="3.5"
+                              textAnchor="middle"
+                              fontSize="10"
+                              fontWeight="800"
+                              fill="#081018"
+                            >
+                              {chaserOrderIdx + 1}
+                            </text>
+                          </g>
                         )}
                       </g>
                     </g>
@@ -1860,6 +1985,7 @@ export default function Stage({
                       if (editing) begin(e, "move-marker", m);
                     }}
                     onClick={(e) => {
+                      if (performance.now() - orbitEndedAt.current < 260 || isOrbitModifier(e)) return;
                       if (editing) {
                         if (e.detail === 0) onSelectMarker?.(m);
                         return;
@@ -2190,6 +2316,12 @@ export default function Stage({
             <span className="stage-follow-hint">{t("layout.marqueeFooterHint")}</span>
           </div>
         )}
+        {!editing && !followActive && !marqueeActive && chaserOverlay?.clickOrderMode && (
+          <div className="stage-follow-status" role="status" data-chaser-click-status>
+            <Badge variant="accent" label={t("chaser.clickOrderBadge", { count: chaserOverlay.orderedIds?.length || 0 })} />
+            <span className="stage-follow-hint">{t("chaser.clickOrderHint")}</span>
+          </div>
+        )}
 
         {/* Cluster 1 (Top-Right): Orbit 3D + Follow + Marquee + Multi + View Popover (Hall mode only) */}
         {!editing && (
@@ -2200,7 +2332,7 @@ export default function Stage({
                 data-orbit-toggle=""
                 className={`stage-pill ${orbitActive ? "active" : ""}`}
                 aria-pressed={orbitActive}
-                title={t("hall.orbit3dTitle")}
+                title={t("hall.orbit3dTitle", { key: orbitKeyLabel })}
                 onClick={() => {
                   closeDetail(false);
                   setGroupsOpen(false);
@@ -2637,7 +2769,7 @@ export default function Stage({
             </span>
           ) : (
             <span>
-              <kbd>Shift</kbd> {t("hall.gestureHint")} · {t("hall.orbitHint")}
+              <kbd>Shift</kbd> {t("hall.gestureHint")} · {t("hall.orbitHint", { key: orbitKeyLabel })}
             </span>
           )}
           <div>

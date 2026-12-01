@@ -18,7 +18,8 @@ import LayoutWorkspace from "./LayoutWorkspace.jsx";
 import FocusCalibrator from "./FocusCalibrator.jsx";
 import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
-import Scenes, { ChaserBuilderModal, HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
+import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
+import ChaserStudio from "./ChaserStudio.jsx";
 import BpmControl from "./BpmControl.jsx";
 import { recordTap } from "./bpm.mjs";
 import Settings, { LegacyFrame } from "./Settings.jsx";
@@ -67,6 +68,8 @@ export default function App() {
   const [planNotice, setPlanNotice] = useState(null);
   const [markerNotice, setMarkerNotice] = useState(null);
   const [calibratingMarkerId, setCalibratingMarkerId] = useState(null);
+  const [chaserStudioOpen, setChaserStudioOpen] = useState(false);
+  const [chaserOverlay, setChaserOverlay] = useState(null);
   const [followActive, setFollowActive] = useState(false);
   const [followTarget, setFollowTarget] = useState(null);
   const [marqueeActive, setMarqueeActive] = useState(false);
@@ -167,6 +170,8 @@ export default function App() {
     setGroupEditor(null);
     setEditorPlan(null);
     setCalibratingMarkerId(null);
+    setChaserStudioOpen(false);
+    setChaserOverlay(null);
     setFollowActive(false);
     setFollowTarget(null);
     setMarqueeActive(false);
@@ -964,7 +969,19 @@ export default function App() {
                 followPanWrapIds={followInfo.panWrapIds}
                 followDisabled={Boolean(followBlock)}
                 followDisabledTitle={errorMessage(followBlock, t) || ""}
+                chaserOverlay={chaserStudioOpen ? chaserOverlay : null}
               />
+              {chaserStudioOpen && (
+                <ChaserStudio
+                  key={show}
+                  state={state}
+                  onClose={() => {
+                    setChaserStudioOpen(false);
+                    setChaserOverlay(null);
+                  }}
+                  onOverlayChange={setChaserOverlay}
+                />
+              )}
             </>
           )}
 
@@ -990,7 +1007,10 @@ export default function App() {
               state={state}
               slots={slotIds}
               onRecord={() => setModal("recordScene")}
-              onCreateChaser={() => setModal("createChaser")}
+              onCreateChaser={() => {
+                setPage("hall");
+                setChaserStudioOpen(true);
+              }}
               onClassicEditor={state.status?.mock === true ? () => setModal("sceneEditor") : undefined}
               onShortcuts={() => setModal("shortcuts")}
             />
@@ -1045,7 +1065,10 @@ export default function App() {
                 compact={false}
                 inert={!!draft}
                 onRecord={() => setModal("recordScene")}
-                onCreateChaser={() => setModal("createChaser")}
+                onCreateChaser={() => {
+                  setPage("hall");
+                  setChaserStudioOpen(true);
+                }}
                 onShortcuts={() => setModal("shortcuts")}
                 onAllScenes={() => setPage("scenes")}
               />
@@ -1227,10 +1250,6 @@ export default function App() {
 
       {modal === "recordScene" && (
         <RecordSceneModal key={show} state={state} onClose={() => setModal(null)} />
-      )}
-
-      {modal === "createChaser" && (
-        <ChaserBuilderModal key={show} state={state} onClose={() => setModal(null)} />
       )}
 
       {groupEditor && editorReady && (

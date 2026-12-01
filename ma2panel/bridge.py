@@ -45,7 +45,8 @@ from .scenes import canonical_exec, identify_scenes, merge_scenes, new_scene, or
 from .status_evidence import Evidence
 from .scene_runtime import (
     GrandMasterBlackout, transition_lines, store_scene, confirm_manual_scene,
-    confirm_chaser_scene, create_chaser, grand_probe_command,
+    confirm_chaser_scene, create_chaser, finalize_chaser,
+    store_chaser_step_output, store_chaser_step_prog, grand_probe_command,
 )
 from .commands import LINK_REQUIRED, READINESS_ACTIONS, fade_suffix, failure
 from .commands import nudge_step
@@ -82,7 +83,11 @@ HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Пози
                  "zoom": "Zoom", "focus": "Focus", "strobe": "Стробоскоп", "scene_go": "Сцена",
                  "scene_off": "Сцена выкл", "scene_flash_start": "Flash", "scene_flash_stop": "Flash выкл",
                  "scene_kind_set": "Тип сцены", "bpm_set": "Темп (BPM)", "chaser_create": "Создание чейзера",
-                 "chaser_update": "Параметры чейзера",
+                 "chaser_update": "Параметры чейзера", "chaser_generate": "Генерация чейзера",
+                 "chaser_draft_start": "Черновик чейзера", "chaser_draft_capture": "Шаг чейзера",
+                 "chaser_draft_add_scene": "Шаг чейзера из сцены", "chaser_draft_remove_step": "Удаление шага чейзера",
+                 "chaser_draft_preview": "Просмотр шага чейзера", "chaser_draft_cancel": "Отмена чейзера",
+                 "chaser_draft_commit": "Сохранение чейзера",
                  "blackout": "Затемнение", "blackout_clear": "Сброс затемнения", "scene_create": "Запись сцены", "scene_rename": "Имя сцены",
                  "scene_delete": "Удаление сцены", "page_save": "Имя страницы", "group_save": "Группа", "group_delete": "Удаление группы",
                  "group_store_ma2": "Группа в MA2", "preset_save": "Пресет", "preset_delete": "Удаление пресета",
@@ -95,7 +100,8 @@ HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Пози
 HISTORY_LIGHT = {"dim", "color", "move", "jog", "nudge", "aim", "preset_go", "focus_marker_go", "focus_follow", "zoom", "focus", "strobe"}
 SCENE_PLAYBACK = {"scene_go", "scene_off"}
 LIGHT_ACTIONS = HISTORY_LIGHT | SCENE_PLAYBACK | {"blackout", "master", "bpm_set", "scene_flash_start", "scene_flash_stop", "highlight", "highlight_off", "ma2_preset_go"}
-HISTORY_DESK = {"scene_go", "scene_off", "blackout", "bpm_set", "scene_create", "chaser_create", "chaser_update", "scene_rename", "page_save", "group_store_ma2", "show_load",
+HISTORY_DESK = {"scene_go", "scene_off", "blackout", "bpm_set", "scene_create", "chaser_create", "chaser_update",
+                "chaser_generate", "chaser_draft_commit", "scene_rename", "page_save", "group_store_ma2", "show_load",
                 "show_bind", "plan_copy", "page_go", "programmer_clear"}
 MISSING = object()
 
@@ -164,8 +170,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     types_tried: set[str] = set()  # successfully read fixture types in the current context
     type_retries: dict[str, tuple[int, float]] = {}  # failed attempts and next admissible read
     export_extra: set[str] = set()  # exact export lines of one diagnostics run, see /api/diag/export_probe
+    chaser_draft_execs: set[str] = set()  # confirmed-empty executors owned by an active chaser recording/generation
+    chaser_draft_box: dict[str, dict | None] = {"current": None}
     normal_guard = make_guard(effective_safety(settings), attr_names, ma2["export_cmd"], export_extra,
-                              rdm_extra=rdm_search.RDM_GLOBAL)
+                              rdm_extra=rdm_search.RDM_GLOBAL, chaser_draft_execs=chaser_draft_execs)
 
     def guard(line):
         if live_luma and re.match(r"Copy\s+Cue\b.*\s/Overwrite\b", line, re.I):
@@ -209,7 +217,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                      "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate",
                      "truss_save", "truss_delete",
                      "beam_home", "beam_invert", "dmx_map", "rdm_link",
-                     "scene_create", "chaser_create", "chaser_update", "scene_rename", "scene_delete", "page_save", "scenes_import",
+                     "scene_create", "chaser_create", "chaser_update", "chaser_generate", "chaser_draft_commit",
+                     "scene_rename", "scene_delete", "page_save", "scenes_import",
                      "ma2_import", "fixtures_fetch", "import_confirm_merge", "plan_copy", "show_bind",
                      "show_open_plan", "show_load", "patch_apply", "undo"}
 
@@ -303,6 +312,109 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
 
     def flashing_ids():
         return sorted({entry["id"] for entry in active_flashes.values()})
+
+    def chaser_draft_public():
+        draft = chaser_draft_box["current"]
+        if not draft:
+            return None
+        return {
+            "active": True,
+            "exec": draft["exec"],
+            "page": draft["page"],
+            "show": draft["show"],
+            "scope_mode": draft["scope_mode"],
+            "scope_ids": list(draft["scope_ids"]),
+            "preview_cue": draft.get("preview_cue"),
+            "steps": [
+                {
+                    "cue": st["cue"],
+                    "label": st["label"],
+                    "source": st["source"],
+                    "preview": list(st.get("preview") or []),
+                }
+                for st in draft["steps"]
+            ],
+        }
+
+    def chaser_step_preview(ids):
+        sim = app.state.mock.simulation_output(master=False) if (mock and hasattr(app.state, "mock") and app.state.mock.simulation is not None) else None
+        out = []
+        for fid in ids[:16]:
+            vals = None
+            if sim is not None and fid in sim:
+                vals = sim[fid]
+            elif fid in state["live"]:
+                vals = state["live"][fid]
+            elif fid in state["shown"]:
+                vals = state["shown"][fid]
+            elif str(fid) in state["live"]:
+                vals = state["live"][str(fid)]
+            elif str(fid) in state["shown"]:
+                vals = state["shown"][str(fid)]
+            dim = round(float(vals.get("dim", 0)), 1) if isinstance(vals, dict) and isinstance(vals.get("dim"), (int, float)) else None
+            rgb = vals.get("rgb") if isinstance(vals, dict) and isinstance(vals.get("rgb"), list) and len(vals.get("rgb")) == 3 else None
+            out.append({"id": fid, "dim": dim, "rgb": [round(float(c), 1) for c in rgb] if rgb else None})
+        return out
+
+    def validate_chaser_fixture_ids(raw_ids):
+        if not isinstance(raw_ids, list) or not raw_ids:
+            raise ActionError("нужно выбрать хотя бы один прибор")
+        seen = set()
+        ids = []
+        for raw in raw_ids:
+            if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+                raise ActionError(f"неверный id прибора: {raw!r}")
+            if raw in seen:
+                continue
+            f = find(cfg["fixtures"], raw)
+            if f.get("missing"):
+                raise ActionError(f"прибора #{raw} нет в текущем шоу")
+            if mode != "full" and raw not in allowed_fixtures:
+                raise ActionError(f"прибор #{raw} не разрешён (allowed_fixtures)")
+            seen.add(raw)
+            ids.append(raw)
+        if not ids:
+            raise ActionError("нужно выбрать хотя бы один прибор")
+        return ids
+
+    def build_pattern_step_commands(step):
+        if not isinstance(step, dict):
+            raise ActionError("шаг паттерна должен быть объектом")
+        items = step.get("items")
+        if not isinstance(items, list) or not items:
+            raise ActionError("шаг паттерна должен содержать хотя бы одну группу приборов")
+        color_spec = cfg.get("attrs", {}).get("color", {})
+        color_names = color_spec.get("names", ["ColorRGB1", "ColorRGB2", "ColorRGB3"])
+        is_cmy = color_spec.get("mode", "rgb") == "cmy"
+        lines = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise ActionError("элемент шага должен быть объектом")
+            ids = validate_chaser_fixture_ids(item.get("ids"))
+            item_lines = []
+            if "dim" in item and item["dim"] is not None:
+                dv = item["dim"]
+                if isinstance(dv, bool) or not isinstance(dv, (int, float)) or not math.isfinite(dv) or not 0 <= dv <= 100:
+                    raise ActionError("dim: нужно число 0-100")
+                item_lines.append(f"At {round(float(dv), 1):g}")
+            if "preset" in item and item["preset"] is not None:
+                pr = str(item["preset"]).strip()
+                if not re.fullmatch(r"\d+\.\d+", pr):
+                    raise ActionError("preset: нужен номер в формате 4.1")
+                item_lines.append(f"At Preset {pr}")
+            elif "rgb" in item and item["rgb"] is not None:
+                rgb = item["rgb"]
+                if (not isinstance(rgb, list) or len(rgb) != 3
+                        or any(isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(c) or not 0 <= c <= 100 for c in rgb)):
+                    raise ActionError("rgb: нужен массив [r, g, b] от 0 до 100")
+                vals = [100.0 - float(c) if is_cmy else float(c) for c in rgb]
+                for cname, cv in zip(color_names, vals):
+                    item_lines.append(f'Attribute "{cname}" At {round(cv, 1):g}')
+            if not item_lines:
+                raise ActionError("элемент шага должен задавать dim, rgb или preset")
+            lines.append("Fixture " + " + ".join(str(fid) for fid in ids))
+            lines.extend(item_lines)
+        return lines
 
     def scenes_msg():
         values, meta = scene_evidence.snapshot(sc["id"] for sc in cfg["scenes"])
@@ -822,7 +934,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                    "focus_marker_go": "move", "focus_follow": "move",
                    "scene_go": "scenes", "scene_off": "scenes", "scene_flash_start": "scenes", "scene_flash_stop": "scenes",
                    "scene_flash_ping": "scenes", "chaser_update": "scenes", "blackout": "scenes",
-                   "scene_slot_find": "store", "scene_create": "store", "chaser_create": "store", "store_scene": "store"}.get(a, a)
+                   "scene_slot_find": "store", "scene_create": "store", "chaser_create": "store",
+                   "chaser_generate": "store", "chaser_draft_start": "store", "chaser_draft_capture": "store",
+                   "chaser_draft_add_scene": "store", "chaser_draft_remove_step": "store",
+                   "chaser_draft_preview": "store", "chaser_draft_commit": "store",
+                   "store_scene": "store"}.get(a, a)
         value = features.get(feature, True)
         if value is False:
             return reason("feature_disabled", f"функция «{feature}» отключена в настройках (features.{feature})")
@@ -830,9 +946,15 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return reason("feature_disabled", f"функция «{feature}» заблокирована: {value}")
         if mode == "full":
             return None
-        if a in ("store_scene", "scene_create", "chaser_create", "scene_slot_find") and mode == "store":
+        chaser_store_actions = (
+            "store_scene", "scene_create", "chaser_create", "chaser_generate",
+            "chaser_draft_start", "chaser_draft_capture", "chaser_draft_add_scene",
+            "chaser_draft_remove_step", "chaser_draft_preview", "chaser_draft_commit",
+            "scene_slot_find",
+        )
+        if a in chaser_store_actions and mode == "store":
             return None
-        if a in ("store_scene", "scene_create", "chaser_create", "scene_slot_find", "scene_rename", "page_save"):
+        if a in (*chaser_store_actions, "scene_rename", "page_save"):
             return reason("safety_denied", f"запись в пульт и служебные действия заблокированы в режиме {mode}")
         if a == "master" and not safety["allow_master"]:
             return reason("safety_denied", "общая яркость (SpecialMaster 2.1) заблокирована: allow_master в settings.json")
@@ -860,7 +982,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         binding = show_block()
 
         def admission(a):
-            if update or a in {"halt", "resume", "link_connect", "link_drop", "show_status", "scene_slot_cancel", "plan_editing", "edit_begin", "edit_end"}:
+            if update or a in {"halt", "resume", "link_connect", "link_drop", "show_status", "scene_slot_cancel", "chaser_draft_cancel", "plan_editing", "edit_begin", "edit_end"}:
                 return update
             if show_file:
                 return show_file
@@ -4077,6 +4199,374 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             app.state.mock.chaser_execs[ex]["step_fade"] = float(ch["step_fade"])
                 await broadcast(config_msg())
                 return {"ok": True, "a": a, "scene": updated_sc}
+            if a == "chaser_generate":
+                label = parse_label(action)
+                if '"' in label:
+                    raise ActionError("в имени нельзя кавычки")
+                page = page_number(action, "page")
+                raw_steps = action.get("steps")
+                if not isinstance(raw_steps, list) or not 2 <= len(raw_steps) <= 24:
+                    raise ActionError("чейзер: нужно от 2 до 24 шагов")
+                direction = action.get("direction", "forward")
+                if direction not in ("forward", "backward", "bounce", "random"):
+                    raise ActionError("direction: нужен forward, backward, bounce или random")
+                step_fade = action.get("step_fade", 0)
+                if isinstance(step_fade, bool) or not isinstance(step_fade, (int, float)) or not math.isfinite(step_fade) or not 0 <= step_fade <= 100:
+                    raise ActionError("step_fade: нужно число 0-100")
+                speed_master = action.get("speed_master") or effective_speed_master(settings, cfg)["id"]
+                if not isinstance(speed_master, str) or not re.fullmatch(r"3\.(?:[1-9]|1[0-5])", speed_master):
+                    raise ActionError("speed_master: нужен 3.1–3.15")
+                step_cmds = [build_pattern_step_commands(st) for st in raw_steps]
+                step_labels = [
+                    str(st.get("label") or f"Шаг {i}")[:40]
+                    for i, st in enumerate(raw_steps, start=1)
+                ]
+                async with action_lock:
+                    if not ticket_valid(intent_ticket):
+                        raise ActionError("контекст действия изменился; запись отменена")
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    if highlight["state"] != "idle":
+                        raise ActionError("сначала снимите подсветку приборов; чейзер не записан")
+                    gen = link._gen
+                    await confirm_write_show(gen)
+                    scenes = list(cfg["scenes"])
+                    ex = canonical_exec(str(action.get("exec")))
+                    if "token" in action:
+                        offer = s.pop("scene_offer", None)
+                        if (not offer or action.get("token") != offer["token"] or ex != offer["exec"]
+                                or offer_context() != offer["context"] or time.monotonic() >= offer["expires"]):
+                            raise ActionError("предложение места устарело; выполните поиск заново")
+                    if str(action.get("confirm")) != ex:
+                        raise ActionError("запись не подтверждена: confirm должен совпасть с номером executor")
+                    if mode == "store" and ex not in store_execs:
+                        raise ActionError(f"executor {ex} не в store_execs")
+                    if mode == "test":
+                        raise ActionError("запись чейзера заблокирована в режиме test")
+                    if any(str(sc["exec"]) == ex for sc in scenes):
+                        raise ActionError(f"executor {ex} уже используется в панели")
+                    if exec_page(ex) != page:
+                        raise ActionError("страница не совпадает с номером executor")
+                    ok, reply = await link.send(f"List Executor {ex}", gen=gen)
+                    if not ok:
+                        raise ActionError(reply.strip() or "ошибка пульта")
+                    verdict, why = exec_verdict(reply, ex, empty_re)
+                    if verdict != "empty":
+                        raise ActionError(why)
+
+                    async def send_gen(line):
+                        if not ticket_valid(intent_ticket):
+                            raise ActionError("контекст действия изменился; запись отменена")
+                        if why_g := guard(line):
+                            raise ActionError(why_g)
+                        ok_l, rep_l = await link.send(line, gen=gen)
+                        if not ok_l:
+                            raise ActionError(rep_l.strip() or "ошибка пульта")
+                        return rep_l
+
+                    chaser_draft_execs.add(ex)
+                    try:
+                        for idx, cmds in enumerate(step_cmds, start=1):
+                            await store_chaser_step_prog(send_gen, ex, idx, cmds)
+                        await finalize_chaser(
+                            send_gen,
+                            ex,
+                            label,
+                            speed_master=speed_master,
+                            step_fade=float(step_fade),
+                            clear_after=True,
+                        )
+                    finally:
+                        chaser_draft_execs.discard(ex)
+                    entry = {
+                        **new_scene(ex, label),
+                        "named": True,
+                        "kind": "chaser",
+                        "flash_mode": "temp",
+                        "chaser": {
+                            "steps": [{"cue": i, "label": step_labels[i - 1], "source": "pattern"} for i in range(1, len(step_cmds) + 1)],
+                            "direction": direction,
+                            "step_fade": round(float(step_fade), 1),
+                            "speed_master": speed_master,
+                        },
+                    }
+                    updated_scenes = scenes + [entry]
+                    save_working_plan({**cfg, "attrs": original_attrs, "scenes": updated_scenes})
+                    cfg["scenes"] = updated_scenes
+                    if mock and hasattr(app.state, "mock"):
+                        ch_meta = app.state.mock.chaser_execs.setdefault(
+                            ex, {"steps": [], "direction": direction, "step_fade": float(step_fade), "speed_master": speed_master, "started_at": app.state.mock.clock()}
+                        )
+                        ch_meta["direction"] = direction
+                        ch_meta["step_fade"] = float(step_fade)
+                await broadcast(config_msg())
+                await broadcast(scenes_msg())
+                return {"ok": True, "a": a, "scene": entry}
+            if a == "chaser_draft_start":
+                page = page_number(action, "page")
+                scope = action.get("scope", "selected")
+                if scope not in ("all", "selected"):
+                    raise ActionError('scope: нужен "all" или "selected"')
+                async with action_lock:
+                    if not ticket_valid(intent_ticket):
+                        raise ActionError("контекст действия изменился; запись отменена")
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    if highlight["state"] != "idle":
+                        raise ActionError("сначала снимите подсветку приборов")
+                    if chaser_draft_box["current"] is not None:
+                        raise ActionError(f"уже открыт черновик чейзера на Executor {chaser_draft_box['current']['exec']}: сначала сохраните или отмените его")
+                    gen = link._gen
+                    await confirm_write_show(gen)
+                    scenes = list(cfg["scenes"])
+                    if scope == "all":
+                        scope_ids = [
+                            f["id"] for f in cfg["fixtures"]
+                            if not f.get("missing") and not f.get("service")
+                            and (mode == "full" or f["id"] in allowed_fixtures)
+                        ]
+                        if not scope_ids:
+                            raise ActionError("в плане нет доступных приборов для записи чейзера")
+                    else:
+                        raw_ids = action.get("fixture_ids") if action.get("fixture_ids") is not None else selected(s)
+                        scope_ids = validate_chaser_fixture_ids(raw_ids)
+                    ex = canonical_exec(str(action.get("exec")))
+                    if "token" in action:
+                        offer = s.pop("scene_offer", None)
+                        if (not offer or action.get("token") != offer["token"] or ex != offer["exec"]
+                                or offer_context() != offer["context"] or time.monotonic() >= offer["expires"]):
+                            raise ActionError("предложение места устарело; выполните поиск заново")
+                    if str(action.get("confirm")) != ex:
+                        raise ActionError("запись не подтверждена: confirm должен совпасть с номером executor")
+                    if mode == "store" and ex not in store_execs:
+                        raise ActionError(f"executor {ex} не в store_execs")
+                    if mode == "test":
+                        raise ActionError("запись чейзера заблокирована в режиме test")
+                    if any(str(sc["exec"]) == ex for sc in scenes):
+                        raise ActionError(f"executor {ex} уже используется в панели")
+                    if exec_page(ex) != page:
+                        raise ActionError("страница не совпадает с номером executor")
+                    ok, reply = await link.send(f"List Executor {ex}", gen=gen)
+                    if not ok:
+                        raise ActionError(reply.strip() or "ошибка пульта")
+                    verdict, why = exec_verdict(reply, ex, empty_re)
+                    if verdict != "empty":
+                        raise ActionError(why)
+                    chaser_draft_execs.add(ex)
+                    chaser_draft_box["current"] = {
+                        "exec": ex,
+                        "page": page,
+                        "show": cfg.get("show"),
+                        "scope_mode": scope,
+                        "scope_ids": scope_ids,
+                        "steps": [],
+                        "next_cue": 1,
+                        "touched": False,
+                        "preview_cue": None,
+                    }
+                    draft_pub = chaser_draft_public()
+                await broadcast({"chaser_draft": draft_pub})
+                return {"ok": True, "a": a, "chaser_draft": draft_pub}
+            if a in ("chaser_draft_capture", "chaser_draft_add_scene", "chaser_draft_remove_step", "chaser_draft_preview", "chaser_draft_commit"):
+                async with action_lock:
+                    if not ticket_valid(intent_ticket):
+                        raise ActionError("контекст действия изменился; действие отменено")
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    draft = chaser_draft_box["current"]
+                    if not draft:
+                        raise ActionError("черновик чейзера не открыт")
+                    if draft["show"] != cfg.get("show"):
+                        chaser_draft_execs.discard(draft["exec"])
+                        chaser_draft_box["current"] = None
+                        await broadcast({"chaser_draft": None})
+                        raise ActionError("шоу изменилось; черновик чейзера сброшен")
+                    gen = link._gen
+                    await confirm_write_show(gen)
+                    ex = draft["exec"]
+
+                    async def send_draft(line):
+                        if not ticket_valid(intent_ticket):
+                            raise ActionError("контекст действия изменился; действие отменено")
+                        if why_g := guard(line):
+                            raise ActionError(why_g)
+                        ok_l, rep_l = await link.send(line, gen=gen)
+                        if not ok_l:
+                            raise ActionError(rep_l.strip() or "ошибка пульта")
+                        return rep_l
+
+                    if a == "chaser_draft_capture":
+                        if highlight["state"] != "idle":
+                            raise ActionError("сначала снимите подсветку приборов; шаг не записан")
+                        overwrite_cue = action.get("overwrite_cue")
+                        if overwrite_cue is not None:
+                            if isinstance(overwrite_cue, bool) or not isinstance(overwrite_cue, int):
+                                raise ActionError("overwrite_cue: нужен номер шага")
+                            target_step = next((st for st in draft["steps"] if st["cue"] == overwrite_cue), None)
+                            if not target_step:
+                                raise ActionError(f"шаг Cue {overwrite_cue} не найден в черновике")
+                            cue_num = overwrite_cue
+                            if draft.get("preview_cue") is not None:
+                                await send_draft(f"Off Executor {ex}")
+                                draft["preview_cue"] = None
+                            await store_chaser_step_output(send_draft, ex, cue_num, draft["scope_ids"], overwrite=True)
+                            target_step["preview"] = chaser_step_preview(draft["scope_ids"])
+                            if action.get("label"):
+                                target_step["label"] = str(action["label"]).strip()[:40]
+                            target_step["source"] = "live"
+                        else:
+                            if len(draft["steps"]) >= 24 or draft["next_cue"] > 24:
+                                raise ActionError("достигнут максимум 24 шага в чейзере")
+                            cue_num = draft["next_cue"]
+                            if draft.get("preview_cue") is not None:
+                                await send_draft(f"Off Executor {ex}")
+                                draft["preview_cue"] = None
+                            await store_chaser_step_output(send_draft, ex, cue_num, draft["scope_ids"], overwrite=False)
+                            draft["touched"] = True
+                            draft["next_cue"] = cue_num + 1
+                            step_label = str(action.get("label") or f"Шаг {len(draft['steps']) + 1}").strip()[:40]
+                            draft["steps"].append({
+                                "cue": cue_num,
+                                "label": step_label,
+                                "source": "live",
+                                "preview": chaser_step_preview(draft["scope_ids"]),
+                            })
+                        draft_pub = chaser_draft_public()
+                        await broadcast({"chaser_draft": draft_pub})
+                        return {"ok": True, "a": a, "chaser_draft": draft_pub}
+
+                    if a == "chaser_draft_add_scene":
+                        if len(draft["steps"]) >= 24 or draft["next_cue"] > 24:
+                            raise ActionError("достигнут максимум 24 шага в чейзере")
+                        src_sc = find(cfg["scenes"], action.get("scene_id"))
+                        if src_sc.get("kind") == "chaser":
+                            raise ActionError("нельзя вложить чейзер в чейзер")
+                        check_scene(src_sc["exec"])
+                        cue_num = draft["next_cue"]
+                        if draft.get("preview_cue") is not None:
+                            await send_draft(f"Off Executor {ex}")
+                            draft["preview_cue"] = None
+                        await send_draft(f"Copy Cue 1 Executor {src_sc['exec']} At Cue {cue_num} Executor {ex} /CueOnly")
+                        draft["touched"] = True
+                        draft["next_cue"] = cue_num + 1
+                        draft["steps"].append({
+                            "cue": cue_num,
+                            "label": (src_sc.get("label") or f"Executor {src_sc['exec']}")[:40],
+                            "source": "scene",
+                            "scene_id": src_sc["id"],
+                            "exec": src_sc["exec"],
+                            "preview": [],
+                        })
+                        draft_pub = chaser_draft_public()
+                        await broadcast({"chaser_draft": draft_pub})
+                        return {"ok": True, "a": a, "chaser_draft": draft_pub}
+
+                    if a == "chaser_draft_remove_step":
+                        cue_num = action.get("cue")
+                        if isinstance(cue_num, bool) or not isinstance(cue_num, int):
+                            raise ActionError("cue: нужен номер шага")
+                        if not any(st["cue"] == cue_num for st in draft["steps"]):
+                            raise ActionError(f"шаг Cue {cue_num} не найден в черновике")
+                        if draft.get("preview_cue") == cue_num:
+                            await send_draft(f"Off Executor {ex}")
+                            draft["preview_cue"] = None
+                        await send_draft(f"Delete Cue {cue_num} Executor {ex} /NC")
+                        draft["steps"] = [st for st in draft["steps"] if st["cue"] != cue_num]
+                        draft_pub = chaser_draft_public()
+                        await broadcast({"chaser_draft": draft_pub})
+                        return {"ok": True, "a": a, "chaser_draft": draft_pub}
+
+                    if a == "chaser_draft_preview":
+                        cue_num = action.get("cue")
+                        if cue_num is None:
+                            await send_draft(f"Off Executor {ex}")
+                            draft["preview_cue"] = None
+                        else:
+                            if isinstance(cue_num, bool) or not isinstance(cue_num, int):
+                                raise ActionError("cue: нужен номер шага или null")
+                            if not any(st["cue"] == cue_num for st in draft["steps"]):
+                                raise ActionError(f"шаг Cue {cue_num} не найден в черновике")
+                            await send_draft(f"Goto Cue {cue_num} Executor {ex} Fade 0")
+                            draft["preview_cue"] = cue_num
+                        draft_pub = chaser_draft_public()
+                        await broadcast({"chaser_draft": draft_pub})
+                        return {"ok": True, "a": a, "chaser_draft": draft_pub}
+
+                    if a == "chaser_draft_commit":
+                        label = parse_label(action)
+                        if '"' in label:
+                            raise ActionError("в имени нельзя кавычки")
+                        if len(draft["steps"]) < 2:
+                            raise ActionError("чейзер: запишите минимум 2 шага")
+                        direction = action.get("direction", "forward")
+                        if direction not in ("forward", "backward", "bounce", "random"):
+                            raise ActionError("direction: нужен forward, backward, bounce или random")
+                        step_fade = action.get("step_fade", 0)
+                        if isinstance(step_fade, bool) or not isinstance(step_fade, (int, float)) or not math.isfinite(step_fade) or not 0 <= step_fade <= 100:
+                            raise ActionError("step_fade: нужно число 0-100")
+                        speed_master = action.get("speed_master") or effective_speed_master(settings, cfg)["id"]
+                        if not isinstance(speed_master, str) or not re.fullmatch(r"3\.(?:[1-9]|1[0-5])", speed_master):
+                            raise ActionError("speed_master: нужен 3.1–3.15")
+                        if draft.get("preview_cue") is not None:
+                            await send_draft(f"Off Executor {ex}")
+                            draft["preview_cue"] = None
+                        await finalize_chaser(
+                            send_draft,
+                            ex,
+                            label,
+                            speed_master=speed_master,
+                            step_fade=float(step_fade),
+                            clear_after=True,
+                        )
+                        scenes = list(cfg["scenes"])
+                        entry = {
+                            **new_scene(ex, label),
+                            "named": True,
+                            "kind": "chaser",
+                            "flash_mode": "temp",
+                            "chaser": {
+                                "steps": [
+                                    {"cue": st["cue"], "label": st["label"], "source": st["source"]}
+                                    for st in draft["steps"]
+                                ],
+                                "direction": direction,
+                                "step_fade": round(float(step_fade), 1),
+                                "speed_master": speed_master,
+                            },
+                        }
+                        updated_scenes = scenes + [entry]
+                        save_working_plan({**cfg, "attrs": original_attrs, "scenes": updated_scenes})
+                        cfg["scenes"] = updated_scenes
+                        if mock and hasattr(app.state, "mock"):
+                            ch_meta = app.state.mock.chaser_execs.setdefault(
+                                ex, {"steps": [], "direction": direction, "step_fade": float(step_fade), "speed_master": speed_master, "started_at": app.state.mock.clock()}
+                            )
+                            ch_meta["direction"] = direction
+                            ch_meta["step_fade"] = float(step_fade)
+                        chaser_draft_execs.discard(ex)
+                        chaser_draft_box["current"] = None
+                        await broadcast(config_msg())
+                        await broadcast(scenes_msg())
+                        await broadcast({"chaser_draft": None})
+                        return {"ok": True, "a": a, "scene": entry}
+            if a == "chaser_draft_cancel":
+                async with action_lock:
+                    draft = chaser_draft_box["current"]
+                    if not draft:
+                        return {"ok": True, "a": a, "chaser_draft": None}
+                    ex = draft["exec"]
+                    delete_err = None
+                    if draft.get("touched") and link.ready and draft.get("show") == cfg.get("show"):
+                        try:
+                            for line in (f"Off Executor {ex}", f"Delete Executor {ex} /NC"):
+                                if not guard(line):
+                                    await link.send(line, gen=link._gen)
+                        except Exception as exc:
+                            delete_err = str(exc)
+                    chaser_draft_execs.discard(ex)
+                    chaser_draft_box["current"] = None
+                await broadcast({"chaser_draft": None})
+                return {"ok": True, "a": a, "chaser_draft": None, **({"warning": delete_err} if delete_err else {})}
             if a in ("scene_create", "page_save"):
                 label = parse_label(action)
                 if '"' in label:
@@ -4774,6 +5264,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             for msg in (status_msg(), config_msg()) if simple else (status_msg(), config_msg(), shown_msg(), history_msg()):
                 await ws.send_json(session_msg(ws, msg))
             await ws.send_json(scenes_msg())
+            if not simple:
+                await ws.send_json({"chaser_draft": chaser_draft_public()})
             while True:
                 text = await ws.receive_text()
                 try:

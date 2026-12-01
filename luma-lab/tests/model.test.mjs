@@ -9,6 +9,9 @@ import {
   hexToRGB,
   rgbToHex,
   project,
+  isMacPlatform,
+  isOrbitModifier,
+  orbitModifierLabel,
 } from "../src/model.mjs";
 
 test("classification and explicit visual override never alter MA2 type", () => {
@@ -396,4 +399,17 @@ test('truss binding helpers: snap binds, align detaches, applyTrussToFixtures sy
   assert(alignFixtures(boundPair, 'horizontal').every((f) => f.truss_id === null && f.truss_t === null));
   assert(distributeFixtures(boundPair, 'horizontal').every((f) => f.truss_id === null && f.truss_t === null));
   assert(lineUpFixtures(boundPair, hall).every((f) => f.truss_id === null && f.truss_t === null));
+});
+
+test("3D orbit uses Command on macOS and Ctrl on other platforms", () => {
+  assert.equal(isMacPlatform({ platform: "MacIntel" }), true);
+  assert.equal(isMacPlatform({ userAgentData: { platform: "macOS" }, platform: "" }), true);
+  assert.equal(isMacPlatform({ platform: "Win32" }), false);
+  assert.equal(isMacPlatform({ platform: "Linux x86_64" }), false);
+  assert.equal(isOrbitModifier({ metaKey: true, ctrlKey: false }, true), true);
+  assert.equal(isOrbitModifier({ metaKey: false, ctrlKey: true }, true), false);
+  assert.equal(isOrbitModifier({ metaKey: false, ctrlKey: true }, false), true);
+  assert.equal(isOrbitModifier({ metaKey: true, ctrlKey: false }, false), false);
+  assert.equal(orbitModifierLabel(true), "⌘");
+  assert.equal(orbitModifierLabel(false), "Ctrl");
 });

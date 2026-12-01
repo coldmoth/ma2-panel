@@ -124,6 +124,39 @@ async def confirm_chaser_scene(send, ex):
         raise ActionError('не подтверждён Chaser: запуск отменён')
 
 
+async def store_chaser_step_output(send, dest, cue_num, ids, *, overwrite=False):
+    if not isinstance(cue_num, int) or not 1 <= cue_num <= 24 or not ids:
+        raise ActionError('неверные параметры шага Chaser')
+    await send(select_line(ids))
+    suffix = ' /Overwrite' if overwrite else ''
+    await send(f'Store Executor {dest} Cue {cue_num} /Source=Output /Use=Allforselected{suffix}')
+
+
+async def store_chaser_step_prog(send, dest, cue_num, commands):
+    if not isinstance(cue_num, int) or not 1 <= cue_num <= 24 or not commands:
+        raise ActionError('неверные параметры шага Chaser')
+    await send('ClearAll')
+    for line in commands:
+        await send(line)
+    await send(f'Store Executor {dest} Cue {cue_num} /Source=Prog /Use=Active /CueOnly')
+
+
+async def finalize_chaser(send, dest, label, *, speed_master='3.1', step_fade=0, clear_after=True):
+    if (not isinstance(speed_master, str)
+            or not re.fullmatch(r'3\.(?:[1-9]|1[0-5])', speed_master)
+            or isinstance(step_fade, bool) or not isinstance(step_fade, (int, float))
+            or not 0 <= step_fade <= 100):
+        raise ActionError('неверные параметры Chaser')
+    await send(f'Assign Executor {dest} /chaser=on')
+    await send(f'Assign Executor {dest} /speedmaster=speed{int(speed_master.split(".")[1])}')
+    if step_fade > 0:
+        await send(f'StepFade {step_fade:g} Executor {dest}')
+    await send(f'Label Executor {dest} "{label}"')
+    if clear_after:
+        await send('ClearAll')
+    await confirm_chaser_scene(send, dest)
+
+
 async def create_chaser(send, dest, label, source_execs, *, speed_master='3.1', step_fade=0):
     if (not 2 <= len(source_execs) <= 24 or not isinstance(speed_master, str)
             or not re.fullmatch(r'3\.(?:[1-9]|1[0-5])', speed_master)
@@ -132,12 +165,7 @@ async def create_chaser(send, dest, label, source_execs, *, speed_master='3.1', 
         raise ActionError('неверные параметры Chaser')
     for idx, src_ex in enumerate(source_execs, start=1):
         await send(f'Copy Cue 1 Executor {src_ex} At Cue {idx} Executor {dest} /CueOnly')
-    await send(f'Assign Executor {dest} /chaser=on')
-    await send(f'Assign Executor {dest} /speedmaster=speed{int(speed_master.split(".")[1])}')
-    if step_fade > 0:
-        await send(f'StepFade {step_fade:g} Executor {dest}')
-    await send(f'Label Executor {dest} "{label}"')
-    await confirm_chaser_scene(send, dest)
+    await finalize_chaser(send, dest, label, speed_master=speed_master, step_fade=step_fade, clear_after=False)
 
 
 def transition_lines(action, cfg, allowed, owned=()):

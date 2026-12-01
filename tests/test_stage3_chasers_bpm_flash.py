@@ -190,3 +190,169 @@ def test_grand_master_live_readback_sets_ma2_fresh(bridge_cfg):
             and (m.get("values_meta") or {}).get("master", {}).get("freshness") == "fresh",
         )
         assert msg["master"] == 78.5
+
+
+def test_chaser_draft_guards():
+    drafts = set()
+    safety = {**DEFAULT_SAFETY, 'mode': 'store', 'allowed_scenes': ['1.101'], 'store_execs': ['1.102']}
+    guard = make_guard(safety, chaser_draft_execs=drafts)
+
+    # Without active draft: multi-cue store, /Overwrite, Delete Cue, Delete Executor /NC are blocked
+    assert guard('Store Executor 1.102 Cue 2 /Source=Output /Use=Allforselected')
+    assert guard('Store Executor 1.102 Cue 1 /Source=Output /Use=Allforselected /Overwrite')
+    assert guard('Store Executor 1.102 Cue 1 /Source=Prog /Use=Active /CueOnly')
+    assert guard('Delete Cue 2 Executor 1.102 /NC')
+    assert guard('Delete Executor 1.102 /NC')
+
+    # With 1.102 registered as active draft: permitted strictly for 1.102
+    drafts.add('1.102')
+    assert guard('Store Executor 1.102 Cue 2 /Source=Output /Use=Allforselected') is None
+    assert guard('Store Executor 1.102 Cue 1 /Source=Output /Use=Allforselected /Overwrite') is None
+    assert guard('Store Executor 1.102 Cue 1 /Source=Prog /Use=Active /CueOnly') is None
+    assert guard('Delete Cue 2 Executor 1.102 /NC') is None
+    assert guard('Delete Executor 1.102 /NC') is None
+    assert guard('Goto Cue 2 Executor 1.102 Fade 0') is None
+    assert guard('Off Executor 1.102') is None
+
+    # Another executor outside store_execs or draft remains blocked
+    assert guard('Delete Cue 2 Executor 1.101 /NC')
+    assert guard('Delete Executor 1.101 /NC')
+    drafts.add('1.199')
+    assert guard('Delete Cue 2 Executor 1.199 /NC')
+    assert guard('Store Executor 1.199 Cue 2 /Source=Output /Use=Allforselected')
+
+
+def _seed_chaser_fixtures(cfg):
+    _seed_two_scenes(cfg)
+    cfg["fixtures"] = [
+        {"id": 11, "label": "Bar 1", "type": "LED", "address": "1.001", "footprint": 4, "x": 0.2, "y": 0.2},
+        {"id": 12, "label": "Bar 2", "type": "LED", "address": "1.005", "footprint": 4, "x": 0.5, "y": 0.2},
+        {"id": 13, "label": "Bar 3", "type": "LED", "address": "1.009", "footprint": 4, "x": 0.8, "y": 0.2},
+    ]
+
+
+def test_chaser_generate_pattern_and_layering(bridge_cfg):
+    with bridge_cfg(edit=_seed_chaser_fixtures) as (ws, mock, path):
+        r_find = ask(ws, {"a": "scene_slot_find", "request": "gen-slot-1", "page": 1})
+        assert r_find["ok"], r_find
+        offer = until(ws, lambda m: (m.get("scene_slot") or {}).get("state") == "ready")["scene_slot"]
+
+        r_gen = ask(
+            ws,
+            {
+                "a": "chaser_generate",
+                "label": "Волна баров",
+                "page": 1,
+                "exec": offer["exec"],
+                "confirm": offer["exec"],
+                "token": offer["token"],
+                "direction": "forward",
+                "step_fade": 15,
+                "speed_master": "3.1",
+                "steps": [
+                    {"label": "#1", "items": [{"ids": [12, 13], "dim": 0}, {"ids": [11], "dim": 100}]},
+                    {"label": "#2", "items": [{"ids": [11, 13], "dim": 0}, {"ids": [12], "dim": 100}]},
+                    {"label": "#3", "items": [{"ids": [11, 12], "dim": 0}, {"ids": [13], "dim": 100}]},
+                ],
+            },
+        )
+        assert r_gen["ok"], r_gen
+        ch = r_gen["scene"]
+        ex = ch["exec"]
+        assert ch["kind"] == "chaser"
+        assert len(ch["chaser"]["steps"]) == 3
+        assert f"Store Executor {ex} Cue 1 /Source=Prog /Use=Active /CueOnly" in mock.received
+        assert f"Store Executor {ex} Cue 2 /Source=Prog /Use=Active /CueOnly" in mock.received
+        assert f"Store Executor {ex} Cue 3 /Source=Prog /Use=Active /CueOnly" in mock.received
+        assert f"Assign Executor {ex} /chaser=on" in mock.received
+        assert f"StepFade 15 Executor {ex}" in mock.received
+
+
+def test_chaser_live_draft_capture_preview_delete_commit_and_cancel(bridge_cfg):
+    with bridge_cfg(edit=_seed_chaser_fixtures) as (ws, mock, path):
+        # 1. Start draft, capture 1 step, then cancel -> deletes temporary executor cleanly
+        r_find1 = ask(ws, {"a": "scene_slot_find", "request": "draft-slot-1", "page": 1})
+        assert r_find1["ok"], r_find1
+        offer1 = until(ws, lambda m: (m.get("scene_slot") or {}).get("state") == "ready")["scene_slot"]
+
+        r_start1 = ask(
+            ws,
+            {
+                "a": "chaser_draft_start",
+                "page": 1,
+                "exec": offer1["exec"],
+                "confirm": offer1["exec"],
+                "token": offer1["token"],
+                "scope": "selected",
+                "fixture_ids": [11, 12, 13],
+            },
+        )
+        assert r_start1["ok"], r_start1
+        ex1 = offer1["exec"]
+        assert ask(ws, {"a": "chaser_draft_capture"})["ok"]
+        assert f"Store Executor {ex1} Cue 1 /Source=Output /Use=Allforselected" in mock.received
+        assert ex1 in mock.rows
+
+        r_cancel = ask(ws, {"a": "chaser_draft_cancel"})
+        assert r_cancel["ok"], r_cancel
+        assert f"Delete Executor {ex1} /NC" in mock.received
+        assert ex1 not in mock.rows
+
+        # 2. Start a second draft, record steps, overwrite, preview, remove, add from scene, commit
+        r_find2 = ask(ws, {"a": "scene_slot_find", "request": "draft-slot-2", "page": 1})
+        assert r_find2["ok"], r_find2
+        offer2 = until(ws, lambda m: (m.get("scene_slot") or {}).get("request") == "draft-slot-2" and m["scene_slot"].get("state") == "ready")["scene_slot"]
+        ex2 = offer2["exec"]
+
+        assert ask(
+            ws,
+            {
+                "a": "chaser_draft_start",
+                "page": 1,
+                "exec": ex2,
+                "confirm": ex2,
+                "token": offer2["token"],
+                "scope": "selected",
+                "fixture_ids": [11, 12],
+            },
+        )["ok"]
+
+        assert ask(ws, {"a": "chaser_draft_capture", "label": "Первый"})["ok"]
+        assert ask(ws, {"a": "chaser_draft_capture", "label": "Второй"})["ok"]
+        r_ov = ask(ws, {"a": "chaser_draft_capture", "overwrite_cue": 2, "label": "Второй обновлён"})
+        assert r_ov["ok"], r_ov
+        assert f"Store Executor {ex2} Cue 2 /Source=Output /Use=Allforselected /Overwrite" in mock.received
+
+        assert ask(ws, {"a": "chaser_draft_preview", "cue": 1})["ok"]
+        assert f"Goto Cue 1 Executor {ex2} Fade 0" in mock.received
+        assert ask(ws, {"a": "chaser_draft_preview", "cue": None})["ok"]
+        assert f"Off Executor {ex2}" in mock.received
+
+        r_rm = ask(ws, {"a": "chaser_draft_remove_step", "cue": 2})
+        assert r_rm["ok"], r_rm
+        assert f"Delete Cue 2 Executor {ex2} /NC" in mock.received
+        assert len(r_rm["chaser_draft"]["steps"]) == 1
+
+        r_add = ask(ws, {"a": "chaser_draft_add_scene", "scene_id": "s1"})
+        assert r_add["ok"], r_add
+        assert f"Copy Cue 1 Executor 1.101 At Cue 3 Executor {ex2} /CueOnly" in mock.received
+        assert len(r_add["chaser_draft"]["steps"]) == 2
+
+        r_commit = ask(
+            ws,
+            {
+                "a": "chaser_draft_commit",
+                "label": "Живой чейзер",
+                "direction": "bounce",
+                "step_fade": 25,
+                "speed_master": "3.1",
+            },
+        )
+        assert r_commit["ok"], r_commit
+        sc = r_commit["scene"]
+        assert sc["kind"] == "chaser"
+        assert sc["exec"] == ex2
+        assert len(sc["chaser"]["steps"]) == 2
+        assert f"Assign Executor {ex2} /chaser=on" in mock.received
+        assert f'Label Executor {ex2} "Живой чейзер"' in mock.received
+

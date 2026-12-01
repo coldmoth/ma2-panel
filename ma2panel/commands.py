@@ -8,7 +8,10 @@ FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear"
         "nudge", "jog", "aim", "move_start", "move", "zoom", "focus", "strobe", "preset_save", "preset_go", "preset_delete",
         "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
         "truss_save", "truss_delete",
-        "bpm_set", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "scene_kind_set", "chaser_create", "chaser_update",
+        "bpm_set", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "scene_kind_set",
+        "chaser_create", "chaser_update", "chaser_generate",
+        "chaser_draft_start", "chaser_draft_capture", "chaser_draft_add_scene",
+        "chaser_draft_remove_step", "chaser_draft_preview", "chaser_draft_cancel", "chaser_draft_commit",
         "group_save", "group_delete", "beam_home", "beam_invert", "scene_create", "scenes_import", "page_save",
         "scene_rename", "scene_delete", "hall_save", "fixture_flag", "ma2_read", "ma2_import",
         "ma2_group_go", "ma2_preset_go", "group_store_ma2", "plan_copy", "dmx_map", "undo",
@@ -19,7 +22,10 @@ SLIDERS = {"master", "dim", "color", "move", "jog", "zoom", "focus", "strobe", "
 # Blackout, Master, page change and Stop stay available.
 PLAN_WRITES = (SLIDERS - {"master"}) | {"select_group", "select_fixtures", "store_scene", "nudge", "aim", "move_start", "preset_go",
                                         "focus_marker_go", "scene_go", "scene_off", "scene_flash_start", "scene_flash_stop",
-                                        "scene_create", "chaser_create", "chaser_update", "scene_rename", "page_save",
+                                        "scene_create", "chaser_create", "chaser_update", "chaser_generate",
+                                        "chaser_draft_start", "chaser_draft_capture", "chaser_draft_add_scene",
+                                        "chaser_draft_remove_step", "chaser_draft_preview", "chaser_draft_commit",
+                                        "scene_rename", "page_save",
                                         "ma2_group_go", "ma2_preset_go", "group_store_ma2"}
 
 
@@ -36,7 +42,7 @@ READINESS_ACTIONS = {
     "light": PLAN_WRITES | {"scene_slot_find", "scene_flash_ping", "highlight"},
     "general": {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear"},
     "recovery": {"halt", "resume", "link_connect", "link_drop", "show_identify", "highlight_off",
-                 "highlight_ping", "scene_flash_stop", "rdm_stop", "rdm_check", "scene_slot_cancel", "undo", "blackout_clear"},
+                 "highlight_ping", "scene_flash_stop", "rdm_stop", "rdm_check", "scene_slot_cancel", "chaser_draft_cancel", "undo", "blackout_clear"},
 }
 
 

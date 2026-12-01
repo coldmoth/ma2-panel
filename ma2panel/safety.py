@@ -229,13 +229,14 @@ def redact(text: str, secrets=()) -> str:
     return ENV_SECRET.sub(r"\1***", LOGIN_ECHO.sub(r'\1"***"', text))
 
 
-def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), rdm_extra=()):
+def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), rdm_extra=(), chaser_draft_execs=()):
     """guard(line) -> None when the line may be sent, else the reason it is blocked.
 
     attr_names: a set the bridge may grow later with names read from fixture type exports (checked at call time).
     export_extra: a set the bridge fills with the exact export lines of one diagnostics run (checked at call time).
     rdm_extra: the exact global RDM On/Off lines of the search coordinator; nothing else admits them. A truthy value
-    also admits the coordinator's nonce-signed Lua state reads, but only while allow_rdm."""
+    also admits the coordinator's nonce-signed Lua state reads, but only while allow_rdm.
+    chaser_draft_execs: a live set of confirmed-empty executors owned by an active chaser recording/generation."""
     names = attr_names if attr_names is not None else ["ColorRGB1", "ColorRGB2", "ColorRGB3", "Pan", "Tilt", "Zoom", "Focus", "Strobe"]
     rdm_extra = {str(x) for x in rdm_extra}
     if any(not isinstance(n, str) or not re.fullmatch(r"[A-Za-z0-9_]+", n) for n in names):
@@ -261,6 +262,16 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
             if is_probe_command(line):
                 return None
         # Privileged scene transaction forms are checked before full/extra regex.
+        draft_store = re.fullmatch(
+            r'Store Executor (\d+\.\d+) Cue ([1-9]|1\d|2[0-4]) '
+            r'(?:/Source=Output /Use=Allforselected|/Source=Prog /Use=Active(?: /CueOnly)?)'
+            r'( /Overwrite)?',
+            line,
+        )
+        if draft_store and draft_store[1] in chaser_draft_execs:
+            if safety['mode'] == 'full' or safety['mode'] == 'store' and draft_store[1] in stores:
+                return None
+            return 'запись Cue вне разрешённой области'
         chaser_copy = re.fullmatch(r'Copy Cue 1 Executor (\d+\.\d+) At Cue ([1-9]|1\d|2[0-4]) Executor (\d+\.\d+) /CueOnly', line)
         if chaser_copy and (safety['mode'] == 'full' or safety['mode'] == 'store' and chaser_copy[3] in stores and chaser_copy[1] in (execs | stores)):
             return None
@@ -273,6 +284,11 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
             if safety['mode'] == 'full' or safety['mode'] == 'store' and {copy_cue[2], copy_cue[4]} <= stores:
                 return None
             return "копирование Cue вне разрешённой области записи"
+        if re.match(r"delete\s+cue\b", low):
+            m = re.fullmatch(r'Delete Cue ([1-9]|1\d|2[0-4]) Executor (\d+\.\d+) /NC', line)
+            if m and m[2] in chaser_draft_execs and (safety['mode'] == 'full' or safety['mode'] == 'store' and m[2] in stores):
+                return None
+            return "удаление Cue разрешено только в активном черновике чейзера"
         if re.match(r'(?:blackout|specialmaster|masterfade)\b', low):
             if m := re.fullmatch(r'SpecialMaster 3\.(?:[1-9]|1[0-5]) At (\d+(?:\.\d+)?)', line):
                 return None if 15 <= float(m[1]) <= 300 and (safety['mode'] == 'full' or safety.get('allow_speed') is True) else 'скорость запрещена или вне диапазона'
@@ -342,8 +358,16 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
         if low.startswith("saveshow"):
             return None if safety.get("allow_show_save") is True and line == "SaveShow" else "сохранение шоу заблокировано: allow_show_save"
         if re.match(r"delete\s+executor\b", low):  # scene_delete with desk: only one executor, only where storing is allowed
-            m = re.fullmatch(r"Delete Executor (\d+\.\d+)", line)
+            m = re.fullmatch(r"Delete Executor (\d+\.\d+)( /NC)?", line)
+            if m and m[2]:
+                return None if m[1] in chaser_draft_execs and (safety["mode"] == "full" or safety["mode"] == "store" and m[1] in stores) else "удаление черновика чейзера разрешено только для активного черновика"
             return None if m and (safety["mode"] == "full" or m[1] in stores) else "удаление сцены на пульте: только режим full или store_execs"
+        if m := re.fullmatch(r"Goto Cue ([1-9]|1\d|2[0-4]) Executor (\d+\.\d+) Fade 0", line):
+            if m[2] in chaser_draft_execs and (safety["mode"] == "full" or safety["mode"] == "store" and m[2] in stores):
+                return None
+        if m := re.fullmatch(r"Off Executor (\d+\.\d+)", line):
+            if m[1] in chaser_draft_execs and (safety["mode"] == "full" or safety["mode"] == "store" and m[1] in stores):
+                return None
         if safety["mode"] == "full":
             return None
         m = re.fullmatch(r"Fixture (\d+(?: \+ \d+)*)", line)

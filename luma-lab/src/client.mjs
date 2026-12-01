@@ -20,6 +20,7 @@ export class BridgeClient {
       history: {},
       actionHistory: [],
       sceneSlot: null,
+      chaserDraft: null,
       dimSent: null,
       masterEvidence: {quality:"unknown"},
       shown: {},
@@ -161,6 +162,7 @@ export class BridgeClient {
       history: this.staleHistory(),
       actionHistory: [],
       sceneSlot: null,
+      chaserDraft: null,
       dimSent: null,
       masterEvidence: {...this.state.masterEvidence, quality: this.state.masterEvidence.value == null ? "unknown" : "last"},
       master: this.state.master,
@@ -190,7 +192,7 @@ export class BridgeClient {
       this.receipts = { values_meta: new Map(), running_meta: new Map() };
     }
     const patch = localPlanChanged
-      ? { running: {}, running_meta: {}, feedback: null, error: null, simulation: {}, sceneSlot: null }
+      ? { running: {}, running_meta: {}, feedback: null, error: null, simulation: {}, sceneSlot: null, chaserDraft: null }
       : {};
     if (message.simulation && this.state.status?.mock === true)
       patch.simulation = message.simulation;
@@ -198,6 +200,8 @@ export class BridgeClient {
       patch.actionHistory = message.history;
     if (message.scene_slot && typeof message.scene_slot === "object")
       patch.sceneSlot = message.scene_slot;
+    if ("chaser_draft" in message)
+      patch.chaserDraft = message.chaser_draft && typeof message.chaser_draft === "object" ? message.chaser_draft : null;
     if (message.status) {
       const prev = this.state.status,
         s = message.status;
@@ -224,6 +228,7 @@ export class BridgeClient {
           values_meta: {},
           master: null,
           sceneSlot: null,
+          chaserDraft: null,
         });
       }
     }

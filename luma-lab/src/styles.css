@@ -6065,3 +6065,465 @@ input[type="range"]:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* Chaser Studio (Non-blocking Hall bottom dock) */
+.chaser-studio {
+  flex: 0 0 auto;
+  max-height: 46vh;
+  overflow-y: auto;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(56, 214, 196, 0.28);
+  background: linear-gradient(180deg, rgba(20, 25, 36, 0.96), rgba(14, 18, 28, 0.98));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chaser-studio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.chaser-studio-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.chaser-studio-title svg {
+  color: #38d6c4;
+}
+.chaser-studio-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.chaser-studio-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+.chaser-studio-alert {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 118, 134, 0.42);
+  background: rgba(255, 92, 114, 0.12);
+  color: #ffb8c2;
+  font-size: 12px;
+}
+.chaser-studio-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chaser-pattern-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chaser-pattern-preview-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.chaser-order-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+}
+.chaser-order-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chaser-order-toolbar .chaser-section-label {
+  margin-bottom: 0;
+}
+.chaser-order-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.chaser-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.chaser-mini-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+.chaser-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.chaser-mini-btn.active {
+  background: rgba(56, 214, 196, 0.18);
+  border-color: rgba(56, 214, 196, 0.6);
+  color: #8bf3e6;
+}
+.chaser-mini-btn.probe-active {
+  background: rgba(255, 184, 77, 0.2);
+  border-color: rgba(255, 184, 77, 0.65);
+  color: #ffd68a;
+}
+.chaser-mini-btn.danger:hover:not(:disabled) {
+  background: rgba(255, 92, 114, 0.16);
+  border-color: rgba(255, 92, 114, 0.45);
+  color: #ff9aa8;
+}
+.chaser-sort-select {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(15, 19, 30, 0.9);
+  color: var(--text);
+  font-size: 11.5px;
+}
+.chaser-probe-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.chaser-empty-hint {
+  margin: 2px 0;
+  font-size: 12px;
+}
+.chaser-order-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 86px;
+  overflow-y: auto;
+}
+.chaser-order-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 3px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.045);
+  font-size: 11.5px;
+}
+.chaser-order-chip.is-probed {
+  border-color: rgba(255, 184, 77, 0.75);
+  background: rgba(255, 184, 77, 0.16);
+}
+.chaser-order-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: inherit;
+  cursor: pointer;
+}
+.chaser-order-chip-main small {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.chaser-order-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #38d6c4;
+  color: #071217;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.chaser-order-chip.is-probed .chaser-order-num {
+  background: #ffb84d;
+}
+.chaser-order-label {
+  max-width: 115px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chaser-chip-act {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.chaser-chip-act:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+.chaser-chip-act:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.chaser-chip-act.danger:hover:not(:disabled) {
+  background: rgba(255, 92, 114, 0.22);
+  color: #ff9aa8;
+}
+.chaser-pattern-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chaser-pattern-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chaser-pat-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--sub);
+  font-size: 12px;
+  cursor: pointer;
+}
+.chaser-pat-pill:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+.chaser-pat-pill.active {
+  background: rgba(56, 214, 196, 0.18);
+  border-color: rgba(56, 214, 196, 0.65);
+  color: #9bf6eb;
+  font-weight: 600;
+}
+.chaser-levels-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.3fr;
+  gap: 10px;
+  align-items: start;
+}
+.chaser-color-lock,
+.chaser-color-dim-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.chaser-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.chaser-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  background: var(--sw);
+  cursor: pointer;
+  padding: 0;
+}
+.chaser-swatch:hover:not(:disabled) {
+  transform: scale(1.08);
+}
+.chaser-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(56, 214, 196, 0.65);
+}
+.chaser-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  display: inline-block;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.chaser-color-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chaser-micro-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.chaser-slot-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+}
+.chaser-slot-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.chaser-slot-controls {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.chaser-save-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.chaser-save-fields {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  gap: 10px;
+  flex: 1;
+  min-width: 280px;
+  align-items: end;
+}
+.chaser-name-field input {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(11, 15, 24, 0.85);
+  color: var(--text);
+  font-size: 12.5px;
+}
+.chaser-save-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.chaser-live-setup,
+.chaser-live-active {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chaser-live-intro {
+  margin: 0;
+  font-size: 12px;
+}
+.chaser-live-scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.chaser-live-scope-row .chaser-section-label {
+  margin-bottom: 0;
+}
+.chaser-live-start-row {
+  display: flex;
+  justify-content: flex-end;
+}
+.chaser-live-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chaser-live-capture-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chaser-step-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.chaser-live-step-card {
+  flex: 0 0 148px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--line);
+}
+.chaser-live-step-card.is-preview {
+  border-color: rgba(56, 214, 196, 0.8);
+  box-shadow: 0 0 0 1px rgba(56, 214, 196, 0.35);
+}
+.chaser-live-step-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.chaser-live-step-title {
+  flex: 1;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chaser-step-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.chaser-step-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.chaser-live-step-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.chaser-step-btn.active {
+  background: rgba(56, 214, 196, 0.22);
+  border-color: rgba(56, 214, 196, 0.65);
+  color: #8ff5e8;
+}
+
+@media (max-width: 900px) {
+  .chaser-levels-row,
+  .chaser-save-fields {
+    grid-template-columns: 1fr;
+  }
+}

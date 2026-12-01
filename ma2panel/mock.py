@@ -65,6 +65,7 @@ class MockMA2:
         self.playback_options = {}
         self.speed_bpm = 120.0
         self.chaser_execs: dict[str, dict] = {}
+        self.sim_cues: dict[str, dict[int, dict]] = {}
         self.flash_active: dict[str, tuple[str, dict]] = {}
         self.off_times = {}
         self.transitions = {}
@@ -246,16 +247,55 @@ class MockMA2:
             self.sim_fade = None
         elif m := re.match(r'(?:Master \S+|SpecialMaster 2\.1) At ([\d.]+)', text):
             self.sim_master = float(m[1])
-        elif m := re.fullmatch(r'Store Executor (\d+\.\d+) Cue 1 /Source=Output /Use=Allforselected', text):
-            output = self.simulation_output(master=False)
-            self.sim_scenes[m[1]] = {fid: output[fid] for fid in self.sim_selection}
+        elif m := re.fullmatch(
+            r'Store Executor (\d+\.\d+) Cue (\d+) '
+            r'(?:/Source=(Output) /Use=Allforselected|/Source=(Prog) /Use=Active(?: /CueOnly)?)'
+            r'(?: /Overwrite)?',
+            text,
+        ):
+            ex, cue_num = m[1], int(m[2])
+            if m[3] == 'Output':
+                output = self.simulation_output(master=False)
+                step_look = {fid: copy.deepcopy(output[fid]) for fid in self.sim_selection if fid in output}
+            else:
+                step_look = {fid: copy.deepcopy(vals) for fid, vals in self.sim_programmer.items() if fid in self.simulation and vals}
+            if cue_num == 1:
+                self.sim_scenes[ex] = copy.deepcopy(step_look)
+            self.sim_cues.setdefault(ex, {})[cue_num] = copy.deepcopy(step_look)
+            if ex in self.chaser_execs:
+                self.chaser_execs[ex]['steps'] = [copy.deepcopy(self.sim_cues[ex][k]) for k in sorted(self.sim_cues[ex])]
+        elif m := re.fullmatch(r'Delete Cue (\d+) Executor (\d+\.\d+)(?: /NC)?', text):
+            cue_num, ex = int(m[1]), m[2]
+            if ex in self.sim_cues:
+                self.sim_cues[ex].pop(cue_num, None)
+                if ex in self.chaser_execs:
+                    self.chaser_execs[ex]['steps'] = [copy.deepcopy(self.sim_cues[ex][k]) for k in sorted(self.sim_cues[ex])]
+        elif m := re.match(r'Delete Executor (\d+\.\d+)(?: /NC)?', text):
+            ex = m[1]
+            self.sim_scenes.pop(ex, None)
+            self.sim_cues.pop(ex, None)
+            self.sim_active.pop(ex, None)
+            self.chaser_execs.pop(ex, None)
         elif m := re.match(r'StoreLook Executor (\S+)', text):
             self.sim_scenes[m[1]] = self.simulation_output(master=False)
         elif text.startswith('Off Executor 0.1.1 Thru'):
             self.sim_active.clear()
             self.sim_fade = None
-        elif m := re.match(r'(?:Go|Goto Cue 1) Executor (\S+)', text):
+        elif m := re.match(r'Goto Cue (\d+) Executor (\S+)', text):
+            cue_num, ex = int(m[1]), m[2]
+            if ex in self.sim_cues and cue_num in self.sim_cues[ex] and ex not in self.chaser_execs:
+                self.sim_active.pop(ex, None)
+                self.sim_active[ex] = copy.deepcopy(self.sim_cues[ex][cue_num])
+                self.sim_fade = (time.monotonic(), duration, before) if duration else None
+            elif ex in self.chaser_execs:
+                return
+            else:
+                self.sim_active.pop(ex, None)
+                self.sim_active[ex] = copy.deepcopy(self.sim_scenes.get(ex, {}))
+                self.sim_fade = (time.monotonic(), duration, before) if duration else None
+        elif m := re.match(r'Go Executor (\S+)', text):
             if m[1] in self.chaser_execs:
+                self.sim_active.pop(m[1], None)
                 return
             self.sim_active.pop(m[1], None)  # the most recently started look owns overlapping attributes
             self.sim_active[m[1]] = copy.deepcopy(self.sim_scenes.get(m[1], {}))
@@ -452,16 +492,33 @@ class MockMA2:
                 if attr in values:
                     lo, hi = self.position_ranges.get(fid, {}).get(attr, (-float('inf'), float('inf')))
                     values[attr] = min(hi, max(lo, values[attr] + step))
-        if m := re.fullmatch(r'Store Executor (\d+\.\d+) Cue 1 /Source=Output /Use=Allforselected', text):
-            output = self.output()
-            self.rows[m[1]] = 'New scene'
-            self.cues[m[1]] = {1: {fid: copy.deepcopy(output.get(fid, {'dim': 0})) for fid in self.selection}}
+        if m := re.fullmatch(
+            r'Store Executor (\d+\.\d+) Cue (\d+) '
+            r'(?:/Source=(Output) /Use=Allforselected|/Source=(Prog) /Use=Active(?: /CueOnly)?)'
+            r'(?: /Overwrite)?',
+            text,
+        ):
+            ex, cue_num = m[1], int(m[2])
+            self.rows.setdefault(ex, 'New scene')
+            if m[3] == 'Output':
+                output = self.output()
+                cue_data = {fid: copy.deepcopy(output.get(fid, {'dim': 0})) for fid in self.selection}
+            else:
+                cue_data = {fid: copy.deepcopy(vals) for fid, vals in self.programmer.items() if vals}
+            self.cues.setdefault(ex, {})[cue_num] = cue_data
         def chaser(ex):
-            return self.chaser_execs.setdefault(ex, {'steps': [], 'direction': 'forward', 'step_fade': 0.0, 'speed_master': '3.1', 'started_at': self.clock()})
+            return self.chaser_execs.setdefault(ex, {'steps': [], 'cue_map': {}, 'direction': 'forward', 'step_fade': 0.0, 'speed_master': '3.1', 'started_at': self.clock()})
+        if m := re.fullmatch(r'Delete Cue (\d+) Executor (\d+\.\d+)(?: /NC)?', text):
+            cue_num, ex = int(m[1]), m[2]
+            if ex in self.cues:
+                self.cues[ex].pop(cue_num, None)
         if m := re.fullmatch(r'SpecialMaster 3\.\d+ At ([\d.]+)', text):
             self.speed_bpm = float(m[1])
         if m := re.fullmatch(r'Assign Executor (\d+\.\d+) /chaser=(on|off)', text, re.I):
             self.playback_options.setdefault(m[1], {'Priority': 'Normal', 'SoftLTP': 'On'})['Chaser'] = m[2].capitalize()
+            if m[2].lower() == 'on' and self.simulation is not None and m[1] in self.sim_cues:
+                ch = chaser(m[1])
+                ch['steps'] = [copy.deepcopy(self.sim_cues[m[1]][k]) for k in sorted(self.sim_cues[m[1]])]
         if m := re.fullmatch(r'Assign Executor (\d+\.\d+) /speedmaster=speed(\d+)', text, re.I):
             chaser(m[1])['speed_master'] = '3.' + m[2]
         if m := re.fullmatch(r'StepFade ([\d.]+) Executor (\d+\.\d+)', text):
@@ -477,14 +534,14 @@ class MockMA2:
             self.cues.setdefault(m[4], {})[int(m[3])] = copy.deepcopy(self.cues[m[2]][int(m[1])])
             self.rows.setdefault(m[4], 'New chaser')
             if self.simulation is not None:
-                steps = chaser(m[4])['steps']
-                while len(steps) < int(m[3]): steps.append({})
-                steps[int(m[3])-1] = copy.deepcopy(self.sim_scenes.get(m[2], {}))
-        if m := re.fullmatch(r'Goto Cue 1 Executor (\d+\.\d+) Fade (\d+(?:\.\d+)?)', text):
-            ex, seconds = m[1], float(m[2])
+                ch = chaser(m[4])
+                ch.setdefault('cue_map', {})[int(m[3])] = copy.deepcopy(self.sim_scenes.get(m[2], {}))
+                ch['steps'] = [ch['cue_map'][k] for k in sorted(ch['cue_map'])]
+        if m := re.fullmatch(r'Goto Cue (\d+) Executor (\d+\.\d+) Fade (\d+(?:\.\d+)?)', text):
+            cue_num, ex, seconds = int(m[1]), m[2], float(m[3])
             origin = self.output(suppressed=False)
             self.running.add(ex)
-            self.transitions[ex] = (self.clock(), seconds, origin, copy.deepcopy(self.cues.get(ex, {}).get(1, {})), False, len(self.received))
+            self.transitions[ex] = (self.clock(), seconds, origin, copy.deepcopy(self.cues.get(ex, {}).get(cue_num, {})), False, len(self.received))
         if m := re.fullmatch(r'Off Executor (\d+\.\d+)', text):
             ex = m[1]
             self.output(suppressed=False)
@@ -500,8 +557,14 @@ class MockMA2:
                               for fid, attrs in self.cues.get(ex, {}).get(1, {}).items()}
                     self.transitions[ex] = (self.clock(), self.off_times.get(ex, 0), origin, target, True, -1)
                     if not self.off_times.get(ex, 0): self.running.discard(ex)
-        if m := re.match(r"Delete Executor (\S+)", text):
-            self.rows.pop(m[1], None)
+        if m := re.match(r"Delete Executor (\d+\.\d+)(?: /NC)?", text):
+            ex = m[1]
+            self.rows.pop(ex, None)
+            self.cues.pop(ex, None)
+            self.chaser_execs.pop(ex, None)
+            self.playback_options.pop(ex, None)
+            self.running.discard(ex)
+            self.transitions.pop(ex, None)
         if text == "Off Executor 0.1.1 Thru Fade 0":
             self.running.clear()
         elif m := re.match(r"(Go|Off) Executor (\S+)", text):

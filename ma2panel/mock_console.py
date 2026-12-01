@@ -35,10 +35,13 @@ GRAND_PROBE = re.compile(
     r"gma\.cmd\(\('SetVar %sPANELGM = %q'\):format\(string\.char\(36\),'[0-9a-f]{16} '\.\.tostring\(v\)\)\)\""
 )
 SCENE_WRITE = re.compile(
-    r'(?:(?:Store Executor \d+\.\d+ Cue 1 /Source=Output /Use=Allforselected)'
+    r'(?:(?:Store Executor \d+\.\d+ Cue (?:[1-9]|1\d|2[0-4]) (?:/Source=Output /Use=Allforselected|/Source=Prog /Use=Active(?: /CueOnly)?)(?: /Overwrite)?)'
     r'|(?:Assign Cue 1 Executor \d+\.\d+ /Trig=Go)'
     r'|(?:Masterfade (?:\d+(?:\.\d+)?) Executor \d+\.\d+)'
     r'|(?:Copy Cue 1 Executor \d+\.\d+ At Cue (?:[1-9]|1\d|2[0-4]) Executor \d+\.\d+ /CueOnly)'
+    r'|(?:Delete Cue (?:[1-9]|1\d|2[0-4]) Executor \d+\.\d+ /NC)'
+    r'|(?:Delete Executor \d+\.\d+(?: /NC)?)'
+    r'|(?:Goto Cue (?:[1-9]|1\d|2[0-4]) Executor \d+\.\d+ Fade 0)'
     r'|(?:Assign Executor \d+\.\d+ /(?:chaser=(?:on|off)|speedmaster=speed(?:[1-9]|1[0-5])))'
     r'|(?:StepFade (?:\d+(?:\.\d+)?) Executor \d+\.\d+))\Z'
 )
