@@ -219,7 +219,7 @@ def parse_fixture_type(xml_text: str) -> dict:
                     ch_info["physfrom"] = pf
                     ch_info["physto"] = pt
                 pos_channels[pos_key] = ch_info
-        key = TYPE_ATTRS.get(attr_up)
+        key = TYPE_ATTRS.get(attr.upper())
         # A wheel, CMY, white/amber emitter, or CT channel alone cannot prove white output from DMX dim.
         # Keep the rest of the profile (dim, footprint, strobe, pos, zoom, focus, and RGB when COLORRGB1..3 exist) usable.
         if attr.upper().startswith("COLOR") and key not in ("r", "g", "b"):
