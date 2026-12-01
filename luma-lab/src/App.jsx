@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { bridge } from "./client.mjs";
 import { Icon } from "./Icons.jsx";
@@ -14,13 +15,14 @@ import FixturesWorkspace, {
 } from "./FixturesWorkspace.jsx";
 import Stage from "./Stage.jsx";
 import LayoutWorkspace from "./LayoutWorkspace.jsx";
+import FocusCalibrator from "./FocusCalibrator.jsx";
 import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
 import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
 import Settings, { LegacyFrame } from "./Settings.jsx";
 import OnboardingWizard from "./OnboardingWizard.jsx";
 import useHotkeys from "./useHotkeys.jsx";
-import { commonValue, displayValues, rgbToHex } from "./model.mjs";
+import { commonValue, displayValues, rgbToHex, resolveFollowTargets } from "./model.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 
@@ -47,6 +49,9 @@ export default function App() {
   const [top, setTop] = useStored("topView", false);
   const [ids, setIds] = useStored("showIds", true);
   const [beams, setBeams] = useStored("showBeams", true);
+  const [showMarkers, setShowMarkers] = useStored("showMarkers", true);
+  const [showTrusses, setShowTrusses] = useStored("showTrusses", true);
+  const [compactIcons, setCompactIcons] = useStored("compactIcons", false);
   const [tools, setTools] = useStored("tools", {});
   const [step, setStep] = useStored("moveStep", 0.15);
   const [fade, setFade] = useStored("colorFade", 0);
@@ -58,8 +63,14 @@ export default function App() {
   const [groupEditor, setGroupEditor] = useState(null);
   const [editorPlan, setEditorPlan] = useState(null);
   const [planNotice, setPlanNotice] = useState(null);
+  const [markerNotice, setMarkerNotice] = useState(null);
+  const [calibratingMarkerId, setCalibratingMarkerId] = useState(null);
+  const [followActive, setFollowActive] = useState(false);
+  const [followTarget, setFollowTarget] = useState(null);
+  const [marqueeActive, setMarqueeActive] = useState(false);
   const [hallDraft, setHallDraft] = useState(null);
   const [undoing, setUndoing] = useState(false);
+  const [clearingManual, setClearingManual] = useState(false);
   const [releasingHighlight, setReleasingHighlight] = useState(false);
   const [clearingBlackout, setClearingBlackout] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(() => {
@@ -74,6 +85,8 @@ export default function App() {
   const selectedGroup = useRef(null);
   const announcedPlan = useRef(null);
   const autoWizardChecked = useRef(false);
+  const followInFlight = useRef(false);
+  const followQueued = useRef(null);
 
   useEffect(() => {
     bridge.connect();
@@ -111,10 +124,13 @@ export default function App() {
 
   const config = state.config;
   const fixtures = config?.fixtures || [];
+  const focusMarkers = config?.focus_markers || [];
   const availableFixtureIds = fixtures.filter((f) => !f.missing).map((f) => f.id);
   const show = config?.show || "unknown";
   const visuals = visualSettings[show] || {};
   const scenes = config?.scenes || [];
+  const followInfo = resolveFollowTargets(state.selected, focusMarkers, fixtures, config || {});
+  const followBlock = bridge.blockReason("focus_follow");
   const assignments = Array.isArray(shortcutSettings?.[show]) ? shortcutSettings[show] : [];
   const slots = assignments.map(
     (saved) =>
@@ -145,8 +161,33 @@ export default function App() {
     setGroupLabel("");
     setGroupEditor(null);
     setEditorPlan(null);
+    setCalibratingMarkerId(null);
+    setFollowActive(false);
+    setFollowTarget(null);
+    setMarqueeActive(false);
     setModal((value) => (["recordScene", "sceneEditor", "preparation"].includes(value) ? null : value));
   }, [show]);
+
+  useEffect(() => {
+    if (page !== "hall") {
+      setFollowActive(false);
+      setFollowTarget(null);
+      setMarqueeActive(false);
+    }
+  }, [page]);
+
+  useEffect(() => {
+    if (followActive && followInfo.ids.length === 0) {
+      setFollowActive(false);
+      setFollowTarget(null);
+    }
+  }, [followActive, followInfo.ids.length]);
+
+  useEffect(() => {
+    if (!markerNotice) return;
+    const timer = setTimeout(() => setMarkerNotice(null), 4500);
+    return () => clearTimeout(timer);
+  }, [markerNotice]);
 
   const protectPlan = page === "layout" || !!groupEditor;
   const liveLuma = state.status?.live_luma === true || state.status?.hall_trial === true;
@@ -219,12 +260,61 @@ export default function App() {
     invalidSlots,
     onArm: setArmed,
     onHelp: () => setModal("shortcuts"),
-    enabled: !wizardOpen && page !== "settings" && page !== "layout",
+    enabled: !wizardOpen && !calibratingMarkerId && page !== "settings" && page !== "layout",
     movementEnabled: tools.pos !== false,
   });
 
   function action(a) {
     return bridge.action(a).catch((e) => bridge.report(e));
+  }
+
+  async function aimMarker(marker, targetIds = null) {
+    if (!marker) return;
+    const payload = { a: "focus_marker_go", id: marker.id };
+    if (Array.isArray(targetIds) && targetIds.length > 0) payload.ids = targetIds;
+    try {
+      const res = await bridge.action(payload);
+      const moved = res?.moved || [];
+      const uncal = res?.uncalibrated || [];
+      if (uncal.length > 0) {
+        setMarkerNotice(
+          t("focus.uncalibratedNotice", {
+            label: marker.label,
+            moved: moved.length,
+            ids: uncal.map((id) => `#${id}`).join(", "),
+          }),
+        );
+      } else {
+        setMarkerNotice(t("focus.aimedNotice", { label: marker.label, count: moved.length }));
+      }
+    } catch (e) {
+      bridge.report(e);
+    }
+  }
+
+  function flushFollow() {
+    if (followInFlight.current || !followQueued.current) return;
+    const next = followQueued.current;
+    followQueued.current = null;
+    if (!next.ids.length || bridge.blockReason("focus_follow")) return;
+    followInFlight.current = true;
+    bridge
+      .action({ a: "focus_follow", x: next.x, y: next.y, ids: next.ids })
+      .catch((e) => bridge.report(e))
+      .finally(() => {
+        followInFlight.current = false;
+        if (followQueued.current) flushFollow();
+      });
+  }
+
+  function handleFollowMove(x, y) {
+    const nx = Math.max(0, Math.min(1, Number(x.toFixed(4))));
+    const ny = Math.max(0, Math.min(1, Number(y.toFixed(4))));
+    setFollowTarget([nx, ny]);
+    const targetIds = followInfo.ids;
+    if (!targetIds.length) return;
+    followQueued.current = { x: nx, y: ny, ids: targetIds };
+    flushFollow();
   }
 
   function clearSelection() {
@@ -288,6 +378,17 @@ export default function App() {
     );
   }
 
+  function selectManyHall(nextIds) {
+    const valid = [...new Set((nextIds || []).filter((id) => fixtures.some((f) => f.id === id && !f.missing)))];
+    if (draft) {
+      setHallDraft((current) => current && { ...current, ids: valid });
+      return;
+    }
+    selectedGroup.current = null;
+    setGroupLabel("");
+    bridge.select(valid).catch((e) => bridge.report(e));
+  }
+
   const phase = state.status?.blackout?.phase;
   const blackoutUnknown = phase && !["idle", "active"].includes(phase);
   const blackoutActive = phase === "active";
@@ -295,6 +396,7 @@ export default function App() {
   const blackoutClearBlock = bridge.blockReason("blackout_clear");
   const masterBlock = bridge.blockReason("master");
   const undoBlock = bridge.blockReason("undo");
+  const programmerClearBlock = bridge.blockReason("programmer_clear");
   const highlightOffBlock = bridge.blockReason("highlight_off");
   const hl = state.status?.highlight || {
     state: "idle",
@@ -357,6 +459,26 @@ export default function App() {
       bridge.report(e);
     } finally {
       setUndoing(false);
+    }
+  }
+
+  const programmerClearDisabled = clearingManual || !!programmerClearBlock || !!draft;
+  const programmerClearTitle = programmerClearBlock
+    ? errorMessage(programmerClearBlock, t)
+    : t("shell.clearManualTitle");
+
+  async function runProgrammerClear() {
+    if (programmerClearDisabled) return;
+    setClearingManual(true);
+    try {
+      await bridge.action({ a: "programmer_clear" });
+      selectedGroup.current = null;
+      setGroupLabel("");
+      bridge.forgetSelection();
+    } catch (e) {
+      bridge.report(e);
+    } finally {
+      setClearingManual(false);
     }
   }
 
@@ -504,6 +626,18 @@ export default function App() {
             <Icon name="reset" size={14} />
             <span>{undoing ? t("shell.undoing") : t("shell.undo")}</span>
           </button>
+          <span className="clear-manual-wrap" title={programmerClearTitle}>
+            <Button
+              data-programmer-clear=""
+              className="clear-manual-btn"
+              label={clearingManual ? t("shell.clearingManual") : t("shell.clearManual")}
+              variant="secondary"
+              size="sm"
+              icon={<Icon name="clearProg" size={14} />}
+              isDisabled={programmerClearDisabled}
+              onClick={runProgrammerClear}
+            />
+          </span>
           <div className="grandmaster" title={errorMessage(masterBlock, t)}>
             <Icon name="sun" size={15} />
             <Range
@@ -567,6 +701,12 @@ export default function App() {
           {planNotice && planNotice.name === config?.show && (
             <div className="inline-notice" role="status">
               {t("shell.planLoaded", { deskShow: planNotice.name })}
+            </div>
+          )}
+
+          {markerNotice && (
+            <div className="inline-notice" role="status" data-focus-notice>
+              {markerNotice}
             </div>
           )}
 
@@ -723,14 +863,23 @@ export default function App() {
                   setIds,
                   beams,
                   setBeams,
+                  showMarkers,
+                  setShowMarkers,
+                  showTrusses,
+                  setShowTrusses,
+                  compactIcons,
+                  setCompactIcons,
                   visuals,
                 }}
                 selection={draftIds ?? state.selected}
                 onSelect={toggleHallFixture}
+                onSelectMany={selectManyHall}
                 selectionReady={ready}
                 clearReady={bridge.ready("clear")}
                 draftIds={draftIds}
                 onStartDraft={() => {
+                  setFollowActive(false);
+                  setMarqueeActive(false);
                   setHallDraft({ context: bridge.context, ids: bridge.state.selected });
                 }}
                 onCancelDraft={() => setHallDraft(null)}
@@ -740,6 +889,45 @@ export default function App() {
                   setHallDraft(null);
                   return true;
                 }}
+                onAimMarker={aimMarker}
+                onSelectMarkerHeads={(headIds) => {
+                  selectedGroup.current = null;
+                  setGroupLabel("");
+                  bridge.select(headIds).catch((e) => bridge.report(e));
+                }}
+                onCalibrateMarker={(mid) => setCalibratingMarkerId(mid)}
+                marqueeActive={marqueeActive}
+                setMarqueeActive={(next) => {
+                  setMarqueeActive((prev) => {
+                    const active = typeof next === "function" ? next(prev) : next;
+                    if (active) {
+                      setFollowActive(false);
+                      setFollowTarget(null);
+                      followQueued.current = null;
+                    }
+                    return active;
+                  });
+                }}
+                followActive={followActive}
+                setFollowActive={(next) => {
+                  setFollowActive((prev) => {
+                    const active = typeof next === "function" ? next(prev) : next;
+                    if (active) {
+                      setMarqueeActive(false);
+                    } else {
+                      setFollowTarget(null);
+                      followQueued.current = null;
+                    }
+                    return active;
+                  });
+                }}
+                followTarget={followTarget}
+                followHeadIds={followInfo.ids}
+                onFollowMove={handleFollowMove}
+                followReadyCount={followInfo.allReadyIds.length}
+                followPanWrapIds={followInfo.panWrapIds}
+                followDisabled={Boolean(followBlock)}
+                followDisabledTitle={errorMessage(followBlock, t) || ""}
               />
             </>
           )}
@@ -884,6 +1072,14 @@ export default function App() {
           );
         })}
       </nav>
+
+      {calibratingMarkerId && page === "hall" && (
+        <FocusCalibrator
+          state={state}
+          markerId={calibratingMarkerId}
+          onClose={() => setCalibratingMarkerId(null)}
+        />
+      )}
 
       {modal?.createPlanFor && (
         <Modal title={t("shell.confirmCreatePlan", { deskShow: modal.createPlanFor })} onClose={() => setModal(null)}>

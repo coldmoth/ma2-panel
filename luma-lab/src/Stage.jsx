@@ -1,14 +1,33 @@
 import { useLanguage } from "./Language.jsx";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Popover } from "@astryxdesign/core/Popover";
 import { Switch } from "@astryxdesign/core/Switch";
 import { deskOnline } from "./client.mjs";
 import { DesignGlyph } from "./DesignGlyphs.jsx";
 import { availableGroupIds, isLocal } from "./FixturesWorkspace.jsx";
 import { Icon } from "./Icons.jsx";
-import { project, unproject, fixtureKind, fixtureAngle, stageRect, stageViewBox, rgbToHex, displayValues, clamp, headBeamGeometry, DEFAULT_HALL } from "./model.mjs";
+import {
+  DEFAULT_CAMERA_3D,
+  TOP_CAMERA,
+  project3D,
+  unproject3D,
+  cameraDirection3D,
+  stageViewBox3D,
+  fixtureKind,
+  fixtureAngle,
+  stageGeometry,
+  computeSnap,
+  rgbToHex,
+  displayValues,
+  clamp,
+  headBeamGeometry,
+  calibratedHeadIds,
+  DEFAULT_HALL,
+} from "./model.mjs";
 
 const sizes = {
   head: [24, 24],
@@ -34,9 +53,12 @@ export default function Stage({
   beams,
   setBeams,
   onSelect,
+  onSelectMany,
   editing = false,
   onPlace,
+  onPlaceMany,
   onPreview,
+  onPreviewMany,
   onClear,
   locked = false,
   visuals = {},
@@ -49,11 +71,48 @@ export default function Stage({
   onCancelDraft,
   onApplyDraft,
   selection = state.selected,
+  showMarkers = true,
+  setShowMarkers,
+  showTrusses = true,
+  setShowTrusses,
+  compactIcons = false,
+  setCompactIcons,
+  snapEnabled = true,
+  marqueeActive = false,
+  setMarqueeActive,
+  selectedMarkerId = null,
+  onSelectMarker,
+  onPlaceMarker,
+  onPreviewMarker,
+  onCalibrateMarker,
+  onAimMarker,
+  onSelectMarkerHeads,
+  selectedTrussId = null,
+  onSelectTruss,
+  onPlaceTruss,
+  onPreviewTruss,
+  followActive = false,
+  setFollowActive,
+  followTarget = null,
+  followHeadIds = [],
+  onFollowMove,
+  followReadyCount = 0,
+  followPanWrapIds = [],
+  followDisabled = false,
+  followDisabledTitle = "",
 }) {
   const { t } = useLanguage();
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState([0, 0]);
+  const [camera3D, setCamera3D] = useState(DEFAULT_CAMERA_3D);
+  const [orbitActive, setOrbitActive] = useState(false);
   const [ghost, setGhost] = useState(null);
+  const [groupGhost, setGroupGhost] = useState(null);
+  const [markerGhost, setMarkerGhost] = useState(null);
+  const [trussGhost, setTrussGhost] = useState(null);
+  const [guides, setGuides] = useState([]);
+  const [marqueeRect, setMarqueeRect] = useState(null);
+  const [openMarkerId, setOpenMarkerId] = useState(null);
   const [detail, setDetail] = useState(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
@@ -75,40 +134,95 @@ export default function Stage({
   const pinchEndedAt = useRef(-Infinity);
   const zoomRef = useRef(zoom);
   const offsetRef = useRef(offset);
+  const camera3DRef = useRef(camera3D);
   zoomRef.current = zoom;
   offsetRef.current = offset;
+  camera3DRef.current = camera3D;
 
   const svg = useRef(null);
   const viewport = useRef(null);
   const geometry = useRef(null);
   const detailOpener = useRef(null);
-  const gestureCallbacks = useRef({ onPreview });
-  gestureCallbacks.current = { onPreview };
+  const gestureCallbacks = useRef({ onPreview, onPreviewMany, onPreviewMarker, onPreviewTruss, onFollowMove });
+  gestureCallbacks.current = { onPreview, onPreviewMany, onPreviewMarker, onPreviewTruss, onFollowMove };
 
   const hall = state.config?.hall ?? DEFAULT_HALL;
   const fixtures = state.config?.fixtures || [];
+  const focusMarkers = state.config?.focus_markers || [];
+  const trusses = state.config?.trusses || [];
   const positioned = fixtures.filter((f) => Number.isFinite(f.x) && Number.isFinite(f.y));
   const blackoutActive = state.status?.blackout?.phase === "active";
+  const openMarker = !editing && showMarkers ? focusMarkers.find((m) => m.id === openMarkerId) || null : null;
+
+  const is3D = !top;
+  const camera = top ? TOP_CAMERA : camera3D;
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+
+  useEffect(() => {
+    if (top && orbitActive) setOrbitActive(false);
+  }, [top, orbitActive]);
+
+  useEffect(() => {
+    if ((marqueeActive || followActive) && orbitActive) setOrbitActive(false);
+  }, [marqueeActive, followActive, orbitActive]);
 
   const z = zoom;
   const off = offset;
-  const box = (fittedViewBox || stageViewBox(hall, top, positioned)).split(" ").map(Number);
+  const baseViewBoxStr = stageViewBox3D(hall, camera, positioned);
+  const box = (fittedViewBox || baseViewBoxStr).split(" ").map(Number);
   const area = viewport.current?.getBoundingClientRect();
   const editorScale = area ? Math.min(area.width / box[2], area.height / box[3]) * z : 1;
   const touchTarget = matchMedia("(any-pointer: coarse)").matches;
+  const iconCounterScale = z > 1 ? 1 / Math.sqrt(z) : 1;
+  const visualScale = Number((iconCounterScale * (compactIcons ? 0.72 : 1)).toFixed(4));
 
-  const p = (x, y) => project(x, y, top, hall);
-  const polygon = (x, y, w, h) =>
-    [p(x, y), p(x + w, y), p(x + w, y + h), p(x, y + h)].map((v) => v.join(",")).join(" ");
-  const [ax, ay, aw, ah] = stageRect(hall);
-  const label = p(ax + aw / 2, ay + ah / 2);
+  const stageGeom = stageGeometry(hall);
+  const ceilH = stageGeom.ceilingHeight;
+  const stageH = stageGeom.stageHeight;
+  const defaultTrussZ = Math.max(2, Number((ceilH - 0.5).toFixed(1)));
+  const trussZOf = (tr) => (Number.isFinite(tr?.z) ? tr.z : defaultTrussZ);
+  const fixtureZOf = (f) => (Number.isFinite(f?.z) ? f.z : 0);
+
+  const p3 = (x, y, zVal = 0) => project3D(x, y, zVal, camera, hall);
+  const p = (x, y, zVal = 0) => {
+    const [sx, sy] = project3D(x, y, zVal, camera, hall);
+    return [sx, sy];
+  };
+  const u3 = (sx, sy, zVal = 0) => unproject3D(sx, sy, zVal, cameraRef.current, hall);
+  const camDir = cameraDirection3D(camera);
+  const poly3D = (pts, zVal = 0) =>
+    pts
+      .map(([x, y], i) => {
+        const [px, py] = p(x, y, zVal);
+        return `${i === 0 ? "M" : "L"}${px.toFixed(2)},${py.toFixed(2)}`;
+      })
+      .join(" ") + " Z";
+  const polygon = (x, y, w, h, zVal = 0) =>
+    [p(x, y, zVal), p(x + w, y, zVal), p(x + w, y + h, zVal), p(x, y + h, zVal)].map((v) => v.join(",")).join(" ");
+  const label = p(stageGeom.center[0], stageGeom.center[1], is3D ? stageH : 0);
+
+  function effectiveFixture(f) {
+    if (groupGhost?.[f.id]) return { ...f, ...groupGhost[f.id] };
+    if (ghost?.id === f.id) return { ...f, ...ghost };
+    if (trussGhost && f.truss_id === trussGhost.id) {
+      const t = clamp(Number.isFinite(f.truss_t) ? f.truss_t : 0.5, 0, 1);
+      return {
+        ...f,
+        x: Number(clamp(trussGhost.x1 + (trussGhost.x2 - trussGhost.x1) * t, 0, 1).toFixed(5)),
+        y: Number(clamp(trussGhost.y1 + (trussGhost.y2 - trussGhost.y1) * t, 0, 1).toFixed(5)),
+        ...(Number.isFinite(trussGhost.z) ? { z: trussGhost.z } : {}),
+      };
+    }
+    return f;
+  }
 
   useLayoutEffect(() => {
     let disposed = false;
     function fit() {
       if (disposed || !viewport.current) return;
       const { width, height } = viewport.current.getBoundingClientRect();
-      const base = stageViewBox(hall, top, editing ? [] : positioned).split(" ").map(Number);
+      const base = stageViewBox3D(hall, top ? TOP_CAMERA : DEFAULT_CAMERA_3D, editing ? [] : positioned).split(" ").map(Number);
       const b = { x: base[0], y: base[1], width: base[2], height: base[3] };
       if (width <= 40 || height <= 40 || !b.width || !b.height) return;
       // A single native SVG scale based on static room + fixtures + ID bounds (never dynamic beams).
@@ -169,8 +283,10 @@ export default function Stage({
   function resetView() {
     zoomRef.current = 1;
     offsetRef.current = [0, 0];
+    camera3DRef.current = DEFAULT_CAMERA_3D;
     setZoom(1);
     setOffset([0, 0]);
+    setCamera3D(DEFAULT_CAMERA_3D);
   }
 
   useEffect(() => {
@@ -206,7 +322,15 @@ export default function Stage({
     pinch.current = null;
     pointers.current.clear();
     setGhost(null);
+    setGroupGhost(null);
+    setMarkerGhost(null);
+    setTrussGhost(null);
+    setGuides([]);
+    setMarqueeRect(null);
     gestureCallbacks.current.onPreview?.(null);
+    gestureCallbacks.current.onPreviewMany?.(null);
+    gestureCallbacks.current.onPreviewMarker?.(null);
+    gestureCallbacks.current.onPreviewTruss?.(null);
     if (d?.kind === "pan") setOffset(d.offset);
     if (d && svg.current?.hasPointerCapture(d.pointerId)) {
       svg.current.releasePointerCapture(d.pointerId);
@@ -215,30 +339,119 @@ export default function Stage({
 
   useEffect(() => {
     const escape = (e) => {
-      if (e.key === "Escape" && drag.current) {
+      if (e.key !== "Escape") return;
+      if (drag.current) {
         e.preventDefault();
         cancelGesture();
+      } else if (followActive) {
+        e.preventDefault();
+        setFollowActive?.(false);
+      } else if (marqueeActive) {
+        e.preventDefault();
+        setMarqueeActive?.(false);
+      } else if (openMarkerId) {
+        setOpenMarkerId(null);
       }
     };
     document.addEventListener("keydown", escape);
     return () => {
       document.removeEventListener("keydown", escape);
       gestureCallbacks.current.onPreview?.(null);
+      gestureCallbacks.current.onPreviewMany?.(null);
+      gestureCallbacks.current.onPreviewMarker?.(null);
+      gestureCallbacks.current.onPreviewTruss?.(null);
     };
-  }, []);
+  }, [followActive, marqueeActive, openMarkerId, setFollowActive, setMarqueeActive]);
+
+  useEffect(() => {
+    if (followActive || editing || !showMarkers) {
+      setOpenMarkerId(null);
+    }
+  }, [followActive, editing, showMarkers]);
+
+  function snapTolerances() {
+    const p00 = p(0, 0);
+    const p10 = p(1, 0);
+    const p01 = p(0, 1);
+    const roomW = Math.max(80, Math.hypot(p10[0] - p00[0], p10[1] - p00[1]));
+    const roomH = Math.max(80, Math.hypot(p01[0] - p00[0], p01[1] - p00[1]));
+    const svgPx = 9 / Math.max(0.25, editorScale);
+    return {
+      tolX: clamp(svgPx / roomW, 0.004, 0.045),
+      tolY: clamp(svgPx / roomH, 0.004, 0.045),
+    };
+  }
 
   function begin(e, kind, f) {
     if (pinch.current || drag.current || !e.isPrimary) return;
-    if (e.pointerType !== "touch" && e.button !== 0) return;
-    if (kind !== "pan" && (!editing || locked)) return;
-    if (kind === "pan" && editing && locked) return;
+    if (e.pointerType !== "touch" && (e.button !== 0 || e.ctrlKey)) return;
+    if (!top && orbitActive && kind !== "pan") return;
+    if (kind !== "pan" && kind !== "marquee" && (!editing || locked)) return;
+    if ((kind === "pan" || kind === "marquee") && editing && locked) return;
     e.preventDefault();
     e.stopPropagation();
     const q = localPoint(e);
-    const center = f && p(f.x, f.y);
+    if (kind === "marquee") {
+      drag.current = {
+        kind,
+        pointerId: e.pointerId,
+        start: point(e),
+        local: q,
+        client: [e.clientX, e.clientY],
+        offset: offsetRef.current,
+      };
+      setMarqueeRect({ x1: q.x, y1: q.y, x2: q.x, y2: q.y });
+      svg.current?.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (kind === "move-marker") {
+      const mSvg = p(f.x, f.y, 0);
+      drag.current = {
+        kind,
+        marker: f,
+        grabOffset: [q.x - mSvg[0], q.y - mSvg[1]],
+        pointerId: e.pointerId,
+        start: point(e),
+        local: q,
+        client: [e.clientX, e.clientY],
+        offset: offsetRef.current,
+      };
+      svg.current?.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (kind === "move-truss" || kind === "move-truss-a" || kind === "move-truss-b") {
+      const tz = trussZOf(f);
+      const pA = p(f.x1, f.y1, tz);
+      const pB = p(f.x2, f.y2, tz);
+      const grabWorld = u3(q.x, q.y, tz);
+      drag.current = {
+        kind,
+        truss: f,
+        tz,
+        grabWorld,
+        grabOffsetA: [q.x - pA[0], q.y - pA[1]],
+        grabOffsetB: [q.x - pB[0], q.y - pB[1]],
+        pointerId: e.pointerId,
+        start: point(e),
+        local: q,
+        client: [e.clientX, e.clientY],
+        offset: offsetRef.current,
+      };
+      svg.current?.setPointerCapture(e.pointerId);
+      return;
+    }
+    const fz = f ? fixtureZOf(f) : 0;
+    const center = f && p(f.x, f.y, fz);
+    const movingGroup =
+      kind === "move" && f && selection.includes(f.id) && selection.length >= 2
+        ? positioned.filter((item) => selection.includes(item.id))
+        : null;
     drag.current = {
       kind,
       f,
+      fz,
+      grabOffset: center ? [q.x - center[0], q.y - center[1]] : [0, 0],
+      movingGroup,
       pointerId: e.pointerId,
       start: point(e),
       local: q,
@@ -258,7 +471,13 @@ export default function Stage({
     if (d) {
       drag.current = null;
       setGhost(null);
+      setGroupGhost(null);
+      setTrussGhost(null);
+      setGuides([]);
+      setMarqueeRect(null);
       gestureCallbacks.current.onPreview?.(null);
+      gestureCallbacks.current.onPreviewMany?.(null);
+      gestureCallbacks.current.onPreviewTruss?.(null);
     }
     const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
     const mid = clientToSvgPoint((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
@@ -280,7 +499,43 @@ export default function Stage({
       }
       if (pointers.current.size > 2) return;
     }
-    if (e.target.closest("[data-fixture], [data-rotation]")) return;
+    const isRightBtn = e.pointerType !== "touch" && e.button === 2;
+    const isCtrlDrag = e.pointerType !== "touch" && e.button === 0 && e.ctrlKey;
+    const isOrbitTool = !top && orbitActive && e.isPrimary && (e.pointerType === "touch" || e.button === 0);
+    if ((isRightBtn || isCtrlDrag || isOrbitTool) && !pinch.current && !drag.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      const startCam = top ? { yaw: 0, pitch: 88 } : { ...camera3DRef.current };
+      if (top) {
+        camera3DRef.current = startCam;
+        setCamera3D(startCam);
+        setTop?.(false);
+      }
+      drag.current = {
+        kind: "orbit",
+        pointerId: e.pointerId,
+        client: [e.clientX, e.clientY],
+        startCam,
+      };
+      svg.current?.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!editing && followActive && e.isPrimary && (e.pointerType === "touch" || e.button === 0)) {
+      e.preventDefault();
+      e.stopPropagation();
+      drag.current = { kind: "follow", pointerId: e.pointerId, client: [e.clientX, e.clientY] };
+      svg.current?.setPointerCapture(e.pointerId);
+      const q = localPoint(e);
+      const [fx, fy] = u3(q.x, q.y, 0);
+      gestureCallbacks.current.onFollowMove?.(fx, fy);
+      return;
+    }
+    if (e.target.closest("[data-fixture], [data-rotation], [data-focus-marker], [data-truss], [data-truss-handle]")) return;
+    const canMarquee = editing ? !locked : !busy && selectable;
+    if (!followActive && canMarquee && (marqueeActive || e.shiftKey)) {
+      begin(e, "marquee");
+      return;
+    }
     begin(e, "pan");
   }
 
@@ -307,6 +562,24 @@ export default function Stage({
     }
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
+    if (d.kind === "orbit") {
+      const dx = e.clientX - d.client[0];
+      const dy = e.clientY - d.client[1];
+      if (Math.hypot(dx, dy) < 2 && !d.moved) return;
+      d.moved = true;
+      const nextYaw = ((((d.startCam.yaw + dx * 0.45) % 360) + 540) % 360) - 180;
+      const nextPitch = clamp(d.startCam.pitch + dy * 0.35, 8, 88);
+      const nextCam = { yaw: Number(nextYaw.toFixed(1)), pitch: Number(nextPitch.toFixed(1)) };
+      camera3DRef.current = nextCam;
+      setCamera3D(nextCam);
+      return;
+    }
+    if (d.kind === "follow") {
+      const q = localPoint(e);
+      const [fx, fy] = u3(q.x, q.y, 0);
+      gestureCallbacks.current.onFollowMove?.(fx, fy);
+      return;
+    }
     if (Math.hypot(e.clientX - d.client[0], e.clientY - d.client[1]) < 5 && !d.moved) return;
     d.moved = true;
     if (d.kind === "pan") {
@@ -317,16 +590,130 @@ export default function Stage({
       return;
     }
     const q = localPoint(e);
-    const center = p(d.f.x, d.f.y);
+    if (d.kind === "marquee") {
+      const boxRect = { x1: d.local.x, y1: d.local.y, x2: q.x, y2: q.y };
+      d.marqueeBox = boxRect;
+      setMarqueeRect(boxRect);
+      return;
+    }
+    if (d.kind === "move-marker") {
+      const [x, y] = u3(q.x - d.grabOffset[0], q.y - d.grabOffset[1], 0);
+      d.markerPos = { id: d.marker.id, x, y };
+      setMarkerGhost(d.markerPos);
+      onPreviewMarker?.(d.markerPos);
+      return;
+    }
+    if (d.kind === "move-truss" || d.kind === "move-truss-a" || d.kind === "move-truss-b") {
+      const tr = d.truss;
+      const tz = d.tz ?? trussZOf(tr);
+      let x1 = tr.x1, y1 = tr.y1, x2 = tr.x2, y2 = tr.y2;
+      if (d.kind === "move-truss-a") {
+        [x1, y1] = u3(q.x - d.grabOffsetA[0], q.y - d.grabOffsetA[1], tz);
+      } else if (d.kind === "move-truss-b") {
+        [x2, y2] = u3(q.x - d.grabOffsetB[0], q.y - d.grabOffsetB[1], tz);
+      } else {
+        const currWorld = u3(q.x, q.y, tz);
+        let dxW = currWorld[0] - d.grabWorld[0];
+        let dyW = currWorld[1] - d.grabWorld[1];
+        const minDx = Math.max(-tr.x1, -tr.x2);
+        const maxDx = Math.min(1 - tr.x1, 1 - tr.x2);
+        const minDy = Math.max(-tr.y1, -tr.y2);
+        const maxDy = Math.min(1 - tr.y1, 1 - tr.y2);
+        dxW = clamp(dxW, minDx, maxDx);
+        dyW = clamp(dyW, minDy, maxDy);
+        x1 = tr.x1 + dxW;
+        y1 = tr.y1 + dyW;
+        x2 = tr.x2 + dxW;
+        y2 = tr.y2 + dyW;
+      }
+      d.trussPos = {
+        id: tr.id,
+        label: tr.label,
+        x1: Number(clamp(x1, 0, 1).toFixed(4)),
+        y1: Number(clamp(y1, 0, 1).toFixed(4)),
+        x2: Number(clamp(x2, 0, 1).toFixed(4)),
+        y2: Number(clamp(y2, 0, 1).toFixed(4)),
+        z: tr.z ?? null,
+      };
+      setTrussGhost(d.trussPos);
+      onPreviewTruss?.(d.trussPos);
+      return;
+    }
+    const fz = d.fz ?? fixtureZOf(d.f);
+    const center = p(d.f.x, d.f.y, fz);
     if (d.kind === "rotate") {
       let angle = d.angle + ((Math.atan2(q.y - center[1], q.x - center[0]) - d.bearing) * 180) / Math.PI;
       angle = ((angle % 360) + 360) % 360;
-      const rot = e.shiftKey ? (Math.round(angle / 15) * 15) % 360 : (Math.round(angle * 10) / 10) % 360;
+      const rot = e.shiftKey ? (Math.round(angle * 10) / 10) % 360 : (Math.round(angle / 15) * 15) % 360;
       d.pos = { id: d.f.id, x: d.f.x, y: d.f.y, rot };
-    } else {
-      const [x, y] = unproject(center[0] + q.x - d.local.x, center[1] + q.y - d.local.y, top, hall);
-      d.pos = { id: d.f.id, x, y };
+      setGhost(d.pos);
+      onPreview?.(d.pos);
+      return;
     }
+    const [rawX, rawY] = u3(q.x - d.grabOffset[0], q.y - d.grabOffset[1], fz);
+    let targetX = rawX;
+    let targetY = rawY;
+    let snappedTruss = null;
+    if (snapEnabled && !e.altKey) {
+      const { tolX, tolY } = snapTolerances();
+      const movingIds = d.movingGroup ? d.movingGroup.map((item) => item.id) : [d.f.id];
+      const snapped = computeSnap({
+        x: rawX,
+        y: rawY,
+        movingIds,
+        fixtures,
+        trusses,
+        hall,
+        tolX,
+        tolY,
+      });
+      targetX = snapped.x;
+      targetY = snapped.y;
+      snappedTruss = snapped.snappedTruss || null;
+      setGuides(snapped.guides);
+    } else {
+      setGuides([]);
+    }
+    if (d.movingGroup && d.movingGroup.length >= 2) {
+      let dx = targetX - d.f.x;
+      let dy = targetY - d.f.y;
+      const minDx = Math.max(...d.movingGroup.map((item) => -item.x));
+      const maxDx = Math.min(...d.movingGroup.map((item) => 1 - item.x));
+      const minDy = Math.max(...d.movingGroup.map((item) => -item.y));
+      const maxDy = Math.min(...d.movingGroup.map((item) => 1 - item.y));
+      dx = clamp(dx, minDx, maxDx);
+      dy = clamp(dy, minDy, maxDy);
+      const patches = d.movingGroup.map((item) => ({
+        id: item.id,
+        x: Number(clamp(item.x + dx, 0, 1).toFixed(5)),
+        y: Number(clamp(item.y + dy, 0, 1).toFixed(5)),
+        rot: item.rot ?? null,
+        icon: item.icon ?? null,
+        z: item.z ?? null,
+        truss_id: null,
+        truss_t: null,
+      }));
+      d.groupPatches = patches;
+      const byId = Object.fromEntries(patches.map((pt) => [pt.id, pt]));
+      setGroupGhost(byId);
+      onPreviewMany?.(patches);
+      return;
+    }
+    d.snappedTruss = snappedTruss;
+    d.pos = {
+      id: d.f.id,
+      x: targetX,
+      y: targetY,
+      ...(snappedTruss
+        ? {
+            truss_id: snappedTruss.id,
+            truss_t: snappedTruss.t,
+            ...(snappedTruss.z != null ? { z: snappedTruss.z } : {}),
+          }
+        : d.f.truss_id
+          ? { truss_id: null, truss_t: null }
+          : {}),
+    };
     setGhost(d.pos);
     onPreview?.(d.pos);
   }
@@ -346,17 +733,97 @@ export default function Stage({
     const d = drag.current;
     if (!d || d.pointerId !== e.pointerId) return;
     drag.current = null;
-    if (d.pos) {
-      onPlace?.({ id: d.f.id, x: d.f.x, y: d.f.y, rot: d.f.rot ?? null, icon: d.f.icon ?? null, ...d.pos });
+    setGuides([]);
+    if (d.kind === "orbit" || d.kind === "follow") {
+      if (svg.current?.hasPointerCapture(e.pointerId)) {
+        svg.current.releasePointerCapture(e.pointerId);
+      }
+      return;
+    }
+    if (d.kind === "marquee") {
+      setMarqueeRect(null);
+      if (d.marqueeBox && d.moved) {
+        const minX = Math.min(d.marqueeBox.x1, d.marqueeBox.x2);
+        const maxX = Math.max(d.marqueeBox.x1, d.marqueeBox.x2);
+        const minY = Math.min(d.marqueeBox.y1, d.marqueeBox.y2);
+        const maxY = Math.max(d.marqueeBox.y1, d.marqueeBox.y2);
+        const hitIds = positioned
+          .filter((f) => {
+            if (!editing && f.missing) return false;
+            const [fx, fy] = p(f.x, f.y, fixtureZOf(f));
+            return fx >= minX && fx <= maxX && fy >= minY && fy <= maxY;
+          })
+          .map((f) => f.id);
+        setDetail(null);
+        setOpenMarkerId(null);
+        if (onSelectMany) {
+          onSelectMany(hitIds);
+        } else if (hitIds.length === 1) {
+          onSelect?.(hitIds[0], false);
+        }
+        if (hitIds.length > 0 && marqueeActive) {
+          setMarqueeActive?.(false);
+        }
+      } else if (!d.moved) {
+        if (editing) onClear?.();
+        setDetail(null);
+        setOpenMarkerId(null);
+      }
+      if (svg.current?.hasPointerCapture(e.pointerId)) {
+        svg.current.releasePointerCapture(e.pointerId);
+      }
+      return;
+    }
+    if (d.kind === "move-marker") {
+      if (d.markerPos) {
+        onPlaceMarker?.(d.markerPos);
+      }
+      onSelectMarker?.(d.marker);
+      setMarkerGhost(null);
+      onPreviewMarker?.(null);
+      if (svg.current?.hasPointerCapture(e.pointerId)) {
+        svg.current.releasePointerCapture(e.pointerId);
+      }
+      return;
+    }
+    if (d.kind === "move-truss" || d.kind === "move-truss-a" || d.kind === "move-truss-b") {
+      if (d.trussPos) {
+        onPlaceTruss?.(d.trussPos);
+      }
+      onSelectTruss?.(d.truss);
+      setTrussGhost(null);
+      onPreviewTruss?.(null);
+      if (svg.current?.hasPointerCapture(e.pointerId)) {
+        svg.current.releasePointerCapture(e.pointerId);
+      }
+      return;
+    }
+    if (d.groupPatches) {
+      onPlaceMany?.(d.groupPatches);
+    } else if (d.pos) {
+      onPlace?.({
+        id: d.f.id,
+        x: d.f.x,
+        y: d.f.y,
+        rot: d.f.rot ?? null,
+        icon: d.f.icon ?? null,
+        z: d.f.z ?? null,
+        truss_id: d.f.truss_id ?? null,
+        truss_t: d.f.truss_t ?? null,
+        ...d.pos,
+      });
       if (!selection.includes(d.f.id)) onSelect(d.f.id, false);
     } else if (d.kind === "move") {
       choose(d.f, e);
     } else if (d.kind === "pan" && !d.moved) {
       if (editing) onClear?.();
       setDetail(null);
+      setOpenMarkerId(null);
     }
     setGhost(null);
+    setGroupGhost(null);
     onPreview?.(null);
+    onPreviewMany?.(null);
     if (svg.current?.hasPointerCapture(e.pointerId)) {
       svg.current.releasePointerCapture(e.pointerId);
     }
@@ -365,7 +832,7 @@ export default function Stage({
   function headDirection(f, v) {
     const spec = state.config?.attrs?.pan;
     if (v.pan == null || !spec) return null;
-    const base = Math.atan2((ay + ah / 2 - f.y) * (hall?.d || 1), (ax + aw / 2 - f.x) * (hall?.w || 1));
+    const base = Math.atan2((stageGeom.center[1] - f.y) * (hall?.d || 1), (stageGeom.center[0] - f.x) * (hall?.w || 1));
     return base + (((v.pan - (f.beam?.home ?? 50)) / 100) * (spec.max - spec.min) * Math.PI) / 180 * (f.beam?.invert ? -1 : 1);
   }
 
@@ -373,8 +840,12 @@ export default function Stage({
     const m = geometry.current?.getScreenCTM();
     const radius = editing && m ? 30 / Math.hypot(m.a, m.b) : 38;
     const q = editing && Number.isFinite(e?.clientX) && e.clientX !== 0 ? localPoint(e) : null;
-    const anchor = q ? [q.x, q.y] : p(f.x, f.y);
-    return positioned.filter((g) => Math.hypot(...p(g.x, g.y).map((v, i) => v - anchor[i])) < radius);
+    const fp = p(f.x, f.y, fixtureZOf(f));
+    const anchor = q ? [q.x, q.y] : fp;
+    return positioned.filter((g) => {
+      const gp = p(g.x, g.y, fixtureZOf(g));
+      return Math.hypot(gp[0] - anchor[0], gp[1] - anchor[1]) < radius;
+    });
   }
 
   const pickingMany = draftIds !== undefined;
@@ -436,7 +907,7 @@ export default function Stage({
                 if (e.clientX < left || e.clientX > right || e.clientY < hitTop || e.clientY > bottom) return [];
                 return [
                   {
-                    id: Number(hit.parentElement.dataset.fixture),
+                    id: Number(hit.closest("[data-fixture]")?.dataset.fixture),
                     distance: Math.hypot(e.clientX - (left + right) / 2, e.clientY - (hitTop + bottom) / 2),
                   },
                 ];
@@ -503,7 +974,7 @@ export default function Stage({
     );
   }
 
-  const stageCenter = p(ax + aw / 2, ay + ah / 2);
+  const stageCenter = p(stageGeom.center[0], stageGeom.center[1], 0);
   const beamModels =
     beams && !blackoutActive
       ? positioned
@@ -511,21 +982,24 @@ export default function Stage({
             const v = values(f);
             const kind = visuals[f.id] || fixtureKind(f);
             if (typeof v.dim !== "number" || v.dim <= 0 || f.missing) return null;
-            const shownF = ghost?.id === f.id ? { ...f, ...ghost } : f;
-            const [sx, sy] = p(shownF.x, shownF.y);
+            const shownF = effectiveFixture(f);
+            const fz = fixtureZOf(shownF);
+            const [floorX, floorY] = p(shownF.x, shownF.y, 0);
+            const [sx, sy] = is3D ? p(shownF.x, shownF.y, fz) : [floorX, floorY];
             const color = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
             const level = clamp(v.dim / 100, 0, 1);
             const staleFactor = v.source === "last" ? 0.34 : 1;
 
             if (kind === "bar") {
               const baseAngle = fixtureAngle(shownF, kind, hall);
-              const washAngle = Number.isFinite(shownF.rot)
-                ? baseAngle
-                : baseAngle === 90 && shownF.x < 0.5
-                  ? -90
-                  : baseAngle === 0 && shownF.y > 0.5
-                    ? 180
-                    : baseAngle;
+              const washAngle =
+                (Number.isFinite(shownF.rot)
+                  ? baseAngle
+                  : baseAngle === 90 && shownF.x < 0.5
+                    ? -90
+                    : baseAngle === 0 && shownF.y > 0.5
+                      ? 180
+                      : baseAngle) + (is3D ? camera.yaw : 0);
               return {
                 id: f.id,
                 mode: "bar",
@@ -565,10 +1039,11 @@ export default function Stage({
               }
               const [tx, ty] =
                 reach === 0
-                  ? [sx, sy]
+                  ? [floorX, floorY]
                   : p(
                       clamp(shownF.x + Math.cos(effectiveDir) * reach, 0.02, 0.98),
                       clamp(shownF.y + Math.sin(effectiveDir) * reach, 0.02, 0.98),
+                      0,
                     );
               const zoomNorm = typeof v.zoom === "number" ? clamp(v.zoom, 0, 100) / 100 : 0.35;
               const dist = Math.hypot(tx - sx, ty - sy);
@@ -596,15 +1071,29 @@ export default function Stage({
             }
 
             // Static fixtures: PAR, Fresnel, Washer, Profile, Generic
+            const wDir = Number.isFinite(shownF.rot)
+              ? ((shownF.rot - 90) * Math.PI) / 180
+              : Math.atan2(
+                  (stageGeom.center[1] - shownF.y) * (hall?.d || 24),
+                  (stageGeom.center[0] - shownF.x) * (hall?.w || 18),
+                );
             const dir = Number.isFinite(shownF.rot)
               ? ((shownF.rot - 90) * Math.PI) / 180
               : Math.atan2(stageCenter[1] - sy, stageCenter[0] - sx);
             const ux = Math.cos(dir);
             const uy = Math.sin(dir);
             if (kind === "profile") {
-              const throwDist = 76;
-              const tx = sx + ux * throwDist;
-              const ty = sy + uy * throwDist;
+              let tx, ty;
+              if (is3D) {
+                [tx, ty] = p(
+                  clamp(shownF.x + (Math.cos(wDir) * 3.5) / (hall?.w || 18), 0.01, 0.99),
+                  clamp(shownF.y + (Math.sin(wDir) * 3.5) / (hall?.d || 24), 0.01, 0.99),
+                  0,
+                );
+              } else {
+                tx = sx + ux * 76;
+                ty = sy + uy * 76;
+              }
               const geom = headBeamGeometry(sx, sy, tx, ty, { startHalf: 4.5, endHalf: 19 });
               if (!geom) return null;
               return {
@@ -622,8 +1111,22 @@ export default function Stage({
 
             const haloRadius = kind === "washer" ? 44 : kind === "fresnel" ? 40 : 35;
             const puffDist = kind === "washer" ? 50 : kind === "fresnel" ? 54 : 46;
-            const tx = sx + ux * puffDist;
-            const ty = sy + uy * puffDist;
+            let tx, ty, cx, cy;
+            if (is3D) {
+              const throwM = kind === "washer" ? 2.4 : kind === "fresnel" ? 2.6 : 2.1;
+              [tx, ty] = p(
+                clamp(shownF.x + (Math.cos(wDir) * throwM) / (hall?.w || 18), 0.01, 0.99),
+                clamp(shownF.y + (Math.sin(wDir) * throwM) / (hall?.d || 24), 0.01, 0.99),
+                0,
+              );
+              cx = tx;
+              cy = ty;
+            } else {
+              tx = sx + ux * puffDist;
+              ty = sy + uy * puffDist;
+              cx = sx + ux * 12;
+              cy = sy + uy * 12;
+            }
             const geom = headBeamGeometry(sx, sy, tx, ty, {
               startHalf: kind === "washer" ? 10 : 7,
               endHalf: kind === "washer" ? 28 : 23,
@@ -633,10 +1136,10 @@ export default function Stage({
               mode: "wash",
               sx,
               sy,
-              cx: sx + ux * 12,
-              cy: sy + uy * 12,
+              cx,
+              cy,
               haloRx: haloRadius,
-              haloRy: top ? haloRadius : Math.round(haloRadius * 0.82),
+              haloRy: top ? haloRadius : Math.round(haloRadius * 0.72),
               color,
               opacity: level * 0.74 * staleFactor,
               geom,
@@ -647,7 +1150,7 @@ export default function Stage({
 
   return (
     <section
-      className={`stage-card ${editing ? "stage-editing" : "stage-hall"}`}
+      className={`stage-card ${editing ? "stage-editing" : "stage-hall"} ${followActive ? "stage-follow-active" : ""} ${marqueeActive ? "stage-marquee-active" : ""} ${orbitActive ? "stage-orbit-active" : ""}`}
       aria-label={t("hall.plan")}
       data-shortcut-layer={pickingMany ? "hall-draft" : undefined}
     >
@@ -659,12 +1162,28 @@ export default function Stage({
             <span>{t("hall.dimensions", { width: hall?.w || "—", depth: hall?.d || "—" })}</span>
           </div>
           <div className="stage-tools">
+            {is3D && (
+              <button
+                type="button"
+                data-orbit-toggle=""
+                className={`stage-orbit-btn ${orbitActive ? "active" : ""}`}
+                aria-pressed={orbitActive}
+                title={t("hall.orbit3dTitle")}
+                onClick={() => {
+                  if (marqueeActive) setMarqueeActive?.(false);
+                  setOrbitActive((v) => !v);
+                }}
+              >
+                <Icon name="orbit" size={13} />
+                <span>{t("hall.orbit3d")}</span>
+              </button>
+            )}
             <div className="segments">
               <button className={!top ? "active" : ""} aria-pressed={!top} onClick={() => setTop(false)}>
-                {t("hall.perspective")}
+                {t("hall.view3d")}
               </button>
               <button className={top ? "active" : ""} aria-pressed={top} onClick={() => setTop(true)}>
-                {t("hall.top")}
+                {t("hall.view2d")}
               </button>
             </div>
           </div>
@@ -673,9 +1192,12 @@ export default function Stage({
       <div ref={viewport} className="stage-viewport">
         <svg
           ref={svg}
-          viewBox={fittedViewBox || stageViewBox(hall, top, positioned)}
+          viewBox={fittedViewBox || baseViewBoxStr}
           preserveAspectRatio="xMidYMid meet"
           aria-label={t("hall.interactivePlan")}
+          data-camera-yaw={Math.round(camera.yaw)}
+          data-camera-pitch={Math.round(camera.pitch)}
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={handleSvgPointerDown}
           onPointerMove={move}
           onPointerUp={finish}
@@ -753,31 +1275,117 @@ export default function Stage({
             data-hall-geometry
             transform={`translate(${off[0]} ${off[1]}) translate(${PIVOT_X} ${PIVOT_Y}) scale(${z}) translate(${-PIVOT_X} ${-PIVOT_Y})`}
           >
-            {!top && (
-              <polygon
-                points={`${p(0, 0)} ${p(1, 0)} ${p(1, 0)[0]},${p(1, 0)[1] - 38} ${p(0, 0)[0]},${p(0, 0)[1] - 38}`}
-                fill="#191b2b"
-                stroke="#2e334c"
-                strokeWidth="1.25"
-              />
+            {is3D && (
+              <g data-room-walls pointerEvents="none">
+                {[
+                  { id: "back", nx: 0, ny: 1, a: [0, 0], b: [1, 0], fill: "#191c2e" },
+                  { id: "front", nx: 0, ny: -1, a: [1, 1], b: [0, 1], fill: "#171a2b" },
+                  { id: "left", nx: 1, ny: 0, a: [0, 1], b: [0, 0], fill: "#151827" },
+                  { id: "right", nx: -1, ny: 0, a: [1, 0], b: [1, 1], fill: "#151827" },
+                ]
+                  .filter((w) => w.nx * camDir[0] + w.ny * camDir[1] > 0.01)
+                  .map((w) => {
+                    const p0 = p(w.a[0], w.a[1], 0);
+                    const p1 = p(w.b[0], w.b[1], 0);
+                    const p2 = p(w.b[0], w.b[1], ceilH);
+                    const p3Pt = p(w.a[0], w.a[1], ceilH);
+                    return (
+                      <polygon
+                        key={w.id}
+                        data-wall={w.id}
+                        points={`${p0[0]},${p0[1]} ${p1[0]},${p1[1]} ${p2[0]},${p2[1]} ${p3Pt[0]},${p3Pt[1]}`}
+                        fill={w.fill}
+                        stroke="#2e334c"
+                        strokeWidth="1.15"
+                      />
+                    );
+                  })}
+              </g>
             )}
-            <polygon data-room points={polygon(0, 0, 1, 1)} fill="url(#floor)" stroke="#2e344e" strokeWidth="1.25" />
-            <g stroke="#ffffff" strokeOpacity=".038">
+            <polygon data-room points={polygon(0, 0, 1, 1, 0)} fill="url(#floor)" stroke="#2e344e" strokeWidth="1.25" />
+            <g stroke="#ffffff" strokeOpacity=".038" pointerEvents="none">
               {Array.from({ length: 9 }, (_, i) => (
                 <React.Fragment key={i}>
-                  <path d={`M${p(i / 8, 0)}L${p(i / 8, 1)}`} />
-                  <path d={`M${p(0, i / 8)}L${p(1, i / 8)}`} />
+                  <path d={`M${p(i / 8, 0, 0)}L${p(i / 8, 1, 0)}`} />
+                  <path d={`M${p(0, i / 8, 0)}L${p(1, i / 8, 0)}`} />
                 </React.Fragment>
               ))}
             </g>
-            <polygon
+            {is3D && (
+              <g pointerEvents="none">
+                {[
+                  [0, 0],
+                  [1, 0],
+                  [1, 1],
+                  [0, 1],
+                ].map(([cx, cy], idx) => {
+                  const bot = p(cx, cy, 0);
+                  const topPt = p(cx, cy, ceilH);
+                  return (
+                    <line
+                      key={idx}
+                      x1={bot[0]}
+                      y1={bot[1]}
+                      x2={topPt[0]}
+                      y2={topPt[1]}
+                      stroke="#636b92"
+                      strokeOpacity="0.16"
+                      strokeWidth="1"
+                    />
+                  );
+                })}
+                <polygon
+                  data-ceiling-frame
+                  points={polygon(0, 0, 1, 1, ceilH)}
+                  fill="none"
+                  stroke="#636b92"
+                  strokeOpacity="0.22"
+                  strokeWidth="1"
+                  strokeDasharray="4 4"
+                />
+              </g>
+            )}
+            {/* Stage area (2D or 3D podium volume) */}
+            {is3D && stageH > 0 && (
+              <g pointerEvents="none" data-stage-volume>
+                <path d={poly3D(stageGeom.polygon, 0)} fill="#0b0d17" fillOpacity="0.48" />
+                {stageGeom.polygon
+                  .map((e1, idx) => {
+                    const e2 = stageGeom.polygon[(idx + 1) % stageGeom.polygon.length];
+                    const midDepth =
+                      (p3(e1[0], e1[1], stageH * 0.5)[2] + p3(e2[0], e2[1], stageH * 0.5)[2]) / 2;
+                    return { e1, e2, idx, midDepth };
+                  })
+                  .sort((a, b) => b.midDepth - a.midDepth)
+                  .map(({ e1, e2, idx }) => {
+                    const b1 = p(e1[0], e1[1], 0);
+                    const b2 = p(e2[0], e2[1], 0);
+                    const t2 = p(e2[0], e2[1], stageH);
+                    const t1 = p(e1[0], e1[1], stageH);
+                    return (
+                      <polygon
+                        key={idx}
+                        points={`${b1[0]},${b1[1]} ${b2[0]},${b2[1]} ${t2[0]},${t2[1]} ${t1[0]},${t1[1]}`}
+                        fill="#9d86e8"
+                        fillOpacity="0.15"
+                        stroke="#b49cfa"
+                        strokeOpacity="0.3"
+                        strokeWidth="0.9"
+                      />
+                    );
+                  })}
+              </g>
+            )}
+            <path
               data-stage-area
-              points={polygon(ax, ay, aw, ah)}
+              data-stage-shape={stageGeom.shape}
+              data-stage-pos={stageGeom.stage}
+              d={poly3D(stageGeom.polygon, is3D ? stageH : 0)}
               fill="#b49cfa"
-              fillOpacity=".06"
+              fillOpacity={is3D && stageH > 0 ? ".1" : ".06"}
               stroke="#b49cfa"
-              strokeOpacity=".28"
-              strokeDasharray="5 5"
+              strokeOpacity={is3D && stageH > 0 ? ".38" : ".28"}
+              strokeDasharray={is3D && stageH > 0 ? undefined : "5 5"}
             />
             <text
               x={label[0]}
@@ -788,9 +1396,131 @@ export default function Stage({
               fontSize="11"
               fontWeight="600"
               letterSpacing="5"
+              pointerEvents="none"
             >
               {t("hall.stageLabel")}
             </text>
+            {/* Trusses / rigging lines layer (subtle under fixtures) */}
+            {(editing || showTrusses) && trusses.length > 0 && (
+              <g data-trusses-layer>
+                {trusses.map((tr) => {
+                  const shownTr = trussGhost?.id === tr.id ? { ...tr, ...trussGhost } : tr;
+                  const tz = is3D ? trussZOf(shownTr) : 0;
+                  const [tx1, ty1] = p(shownTr.x1, shownTr.y1, tz);
+                  const [tx2, ty2] = p(shownTr.x2, shownTr.y2, tz);
+                  const [fx1, fy1] = is3D ? p(shownTr.x1, shownTr.y1, 0) : [tx1, ty1];
+                  const [fx2, fy2] = is3D ? p(shownTr.x2, shownTr.y2, 0) : [tx2, ty2];
+                  const [cx1, cy1] = is3D ? p(shownTr.x1, shownTr.y1, ceilH) : [tx1, ty1];
+                  const [cx2, cy2] = is3D ? p(shownTr.x2, shownTr.y2, ceilH) : [tx2, ty2];
+                  const dx = tx2 - tx1, dy = ty2 - ty1;
+                  const len = Math.hypot(dx, dy);
+                  const nx = len > 1 ? (-dy / len) * (editing ? 3.5 : 2.2) : 0;
+                  const ny = len > 1 ? (dx / len) * (editing ? 3.5 : 2.2) : 0;
+                  const isSel = editing && selectedTrussId === tr.id;
+                  const strokeCol = isSel ? "#38bdf8" : editing ? "#8a96bd" : "#6c7699";
+                  const strokeOp = isSel ? 0.95 : editing ? 0.68 : 0.34;
+                  const midX = (tx1 + tx2) / 2;
+                  const midY = (ty1 + ty2) / 2;
+                  const steps = Math.max(2, Math.min(28, Math.round(len / 14)));
+                  let braceD = "";
+                  if (len > 10) {
+                    const pts = [];
+                    for (let i = 0; i <= steps; i++) {
+                      const u = i / steps;
+                      const sgn = i % 2 === 0 ? 1 : -1;
+                      pts.push(`${(tx1 + dx * u + nx * sgn).toFixed(1)},${(ty1 + dy * u + ny * sgn).toFixed(1)}`);
+                    }
+                    braceD = "M" + pts.join("L");
+                  }
+                  const handleScale = Math.max(0.4, editorScale);
+                  return (
+                    <g
+                      key={tr.id}
+                      data-truss={tr.id}
+                      className={`stage-truss ${isSel ? "selected" : ""}`}
+                      style={{ cursor: editing && !locked ? "grab" : "default" }}
+                      pointerEvents={editing ? "auto" : "none"}
+                      onPointerDown={(e) => {
+                        if (editing) begin(e, "move-truss", tr);
+                      }}
+                      onClick={(e) => {
+                        if (editing) {
+                          e.stopPropagation();
+                          onSelectTruss?.(tr);
+                        }
+                      }}
+                    >
+                      {is3D && tz < ceilH - 0.05 && (
+                        <g stroke={strokeCol} strokeOpacity="0.22" strokeWidth="1" pointerEvents="none">
+                          <line x1={tx1} y1={ty1} x2={cx1} y2={cy1} />
+                          <line x1={tx2} y1={ty2} x2={cx2} y2={cy2} />
+                        </g>
+                      )}
+                      {is3D && isSel && tz > 0.05 && (
+                        <g stroke={strokeCol} strokeOpacity="0.22" strokeDasharray="3 3" strokeWidth="1" pointerEvents="none">
+                          <line x1={fx1} y1={fy1} x2={tx1} y2={ty1} />
+                          <line x1={fx2} y1={fy2} x2={tx2} y2={ty2} />
+                        </g>
+                      )}
+                      {editing && (
+                        <line
+                          x1={tx1}
+                          y1={ty1}
+                          x2={tx2}
+                          y2={ty2}
+                          stroke="transparent"
+                          strokeWidth={16 / handleScale}
+                        />
+                      )}
+                      <line
+                        x1={tx1 + nx}
+                        y1={ty1 + ny}
+                        x2={tx2 + nx}
+                        y2={ty2 + ny}
+                        stroke={strokeCol}
+                        strokeOpacity={strokeOp}
+                        strokeWidth={isSel ? "1.8" : "1.2"}
+                      />
+                      <line
+                        x1={tx1 - nx}
+                        y1={ty1 - ny}
+                        x2={tx2 - nx}
+                        y2={ty2 - ny}
+                        stroke={strokeCol}
+                        strokeOpacity={strokeOp}
+                        strokeWidth={isSel ? "1.8" : "1.2"}
+                      />
+                      {braceD && (
+                        <path
+                          d={braceD}
+                          fill="none"
+                          stroke={strokeCol}
+                          strokeOpacity={strokeOp * 0.72}
+                          strokeWidth="0.9"
+                          pointerEvents="none"
+                        />
+                      )}
+                      {editing && (
+                        <text
+                          x={midX}
+                          y={midY - 8}
+                          textAnchor="middle"
+                          fontSize="9.5"
+                          fontWeight={isSel ? "700" : "500"}
+                          fill={isSel ? "#bae6fd" : "#9aa5c9"}
+                          stroke="#10131f"
+                          strokeWidth="2.5"
+                          paintOrder="stroke"
+                          pointerEvents="none"
+                        >
+                          {shownTr.label}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            )}
             <g pointerEvents="none">
               {beamModels.map((item) => {
                 if (item.mode === "bar") {
@@ -882,121 +1612,159 @@ export default function Stage({
                 );
               })}
             </g>
-            {(editing
-              ? [...positioned].sort((a, b) => Number(selection.includes(a.id)) - Number(selection.includes(b.id)))
-              : positioned
-            ).map((f) => {
-              const kind = visuals[f.id] || fixtureKind(f);
-              const [w, h] = sizes[kind];
-              const v = values(f);
-              const shownF = ghost?.id === f.id ? { ...f, ...ghost } : f;
-              const [sx, sy] = p(shownF.x, shownF.y);
-              const on = selection.includes(f.id);
-              const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
-              const hit = editing ? rawHit : Math.min(22, rawHit);
-              const rawHeadDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
-              const headDir =
-                rawHeadDir != null && typeof v.tilt === "number" && v.tilt < 50
-                  ? rawHeadDir + Math.PI
-                  : rawHeadDir;
-              const angle =
-                fixtureAngle(shownF, kind, hall) +
-                (headDir != null ? (headDir * 180) / Math.PI + 90 : 0);
-              const isLit = !editing && !f.missing && !blackoutActive && typeof v.dim === "number" && v.dim > 0;
-              const glowColor = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
-              const hitW = editing || touchTarget ? hit * 2 : kind === "bar" ? 46 : 34;
-              const hitH = editing || touchTarget ? hit * 2 : kind === "bar" ? 22 : 38;
-              const barRad = (angle * Math.PI) / 180;
-              const idY =
-                kind === "bar"
-                  ? Math.round(Math.abs(Math.sin(barRad)) * (w / 2) + Math.abs(Math.cos(barRad)) * (h / 2) + 12)
-                  : 24;
-              return (
-                <g
-                  key={f.id}
-                  data-fixture={f.id}
-                  data-kind={kind}
-                  data-missing={!editing && f.missing ? "" : undefined}
-                  role="button"
-                  tabIndex={!editing && f.missing ? -1 : 0}
-                  aria-disabled={!editing && (busy || f.missing || !selectable)}
-                  aria-label={`${f.label || f.id}, ID ${f.id}`}
-                  aria-pressed={on}
-                  className={`stage-fixture ${on ? "selected" : ""}`}
-                  transform={`translate(${sx} ${sy})`}
-                  onClick={(e) => {
-                    if (!editing || e.detail === 0) choose(f, e);
-                  }}
-                  onKeyDown={(e) => {
-                    if (["Enter", " "].includes(e.key)) {
-                      e.preventDefault();
-                      choose(f, e);
-                    }
-                  }}
-                  onPointerDown={(e) => {
-                    if (editing) begin(e, "move", f);
-                  }}
-                >
-                  <title>
-                    {f.label} ·{" "}
-                    {v.source === "simulation"
-                      ? t("hall.mockModel")
-                      : v.source === "readback"
-                        ? t("hall.readback")
-                        : v.source === "last"
-                          ? t("hall.lastKnown")
-                          : t("evidence.unconfirmed")}
-                  </title>
-                  <rect
-                    data-hall-hit={!editing && !f.missing ? "" : undefined}
-                    x={-hitW / 2}
-                    y={-hitH / 2}
-                    width={hitW}
-                    height={hitH}
-                    rx="8"
-                    transform={kind === "bar" ? `rotate(${angle})` : undefined}
-                    fill={on ? "rgba(180, 156, 250, 0.16)" : "transparent"}
-                    stroke={candidate === f.id ? "#f7de9e" : on ? "#c1a5ff" : "none"}
-                    strokeWidth={candidate === f.id || (on && pickingMany) ? 2 : 1.5}
-                  />
-                  {isLit && !beams && (
-                    <circle
-                      cx="0"
-                      cy="0"
-                      r={kind === "bar" ? 14 : 15}
-                      fill={`url(#spot-${f.id})`}
-                      opacity={clamp(v.dim / 100, 0.18, 0.85)}
-                      pointerEvents="none"
-                    />
-                  )}
-                  <g transform={`rotate(${angle}) translate(${-w / 2} ${-h / 2})`}>{glyph(f)}</g>
-                  {ids && (
-                    <text
-                      x="0"
-                      y={idY}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fontWeight={on ? "700" : "600"}
-                      fill={on ? "#efe6ff" : isLit ? glowColor : "#969cb8"}
-                      fillOpacity={on ? 1 : isLit ? 0.92 : 0.88}
+            {positioned
+              .map((f) => {
+                const shownF = effectiveFixture(f);
+                const fz = fixtureZOf(shownF);
+                const [sx, sy, depth] = p3(shownF.x, shownF.y, is3D ? fz : 0);
+                const [floorX, floorY] = is3D ? p(shownF.x, shownF.y, 0) : [sx, sy];
+                return { f, shownF, fz, sx, sy, floorX, floorY, depth, on: selection.includes(f.id) };
+              })
+              .sort((a, b) => {
+                if (editing && a.on !== b.on) return Number(a.on) - Number(b.on);
+                return b.depth - a.depth || a.f.id - b.f.id;
+              })
+              .map(({ f, shownF, fz, sx, sy, floorX, floorY, on }) => {
+                const kind = visuals[f.id] || fixtureKind(f);
+                const [w, h] = sizes[kind];
+                const v = values(f);
+                const hasZ = Number.isFinite(shownF.z);
+                const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
+                const hit = editing ? rawHit : Math.min(22, rawHit);
+                const rawHeadDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
+                const headDir =
+                  rawHeadDir != null && typeof v.tilt === "number" && v.tilt < 50
+                    ? rawHeadDir + Math.PI
+                    : rawHeadDir;
+                const angle =
+                  fixtureAngle(shownF, kind, hall) +
+                  (headDir != null ? (headDir * 180) / Math.PI + 90 : 0) +
+                  (is3D ? camera.yaw : 0);
+                const isLit = !editing && !f.missing && !blackoutActive && typeof v.dim === "number" && v.dim > 0;
+                const glowColor = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
+                const hitW = editing || touchTarget ? hit * 2 : kind === "bar" ? 46 : 34;
+                const hitH = editing || touchTarget ? hit * 2 : kind === "bar" ? 22 : 38;
+                const barRad = (angle * Math.PI) / 180;
+                const idY =
+                  kind === "bar"
+                    ? Math.round(Math.abs(Math.sin(barRad)) * (w / 2) + Math.abs(Math.cos(barRad)) * (h / 2) + 12)
+                    : 24;
+                const liftPx = is3D && fz > 0.05 ? Math.max(0, Math.round(floorY - sy)) : 0;
+                return (
+                  <React.Fragment key={f.id}>
+                    {is3D && fz > 0.05 && (editing || on) && (
+                      <g data-fixture-drop={f.id} pointerEvents="none">
+                        <line
+                          x1={floorX}
+                          y1={floorY}
+                          x2={sx}
+                          y2={sy}
+                          stroke={on ? "#c1a5ff" : "#7dd3fc"}
+                          strokeOpacity={on ? "0.65" : "0.3"}
+                          strokeWidth="1"
+                          strokeDasharray="3 3"
+                        />
+                        <circle
+                          cx={floorX}
+                          cy={floorY}
+                          r="2.2"
+                          fill={on ? "#c1a5ff" : "#7dd3fc"}
+                          fillOpacity={on ? "0.8" : "0.42"}
+                        />
+                      </g>
+                    )}
+                    <g
+                      data-fixture={f.id}
+                      data-kind={kind}
+                      data-visual-scale={visualScale}
+                      data-z-lift={liftPx}
+                      data-truss-id={shownF.truss_id || undefined}
+                      data-missing={!editing && f.missing ? "" : undefined}
+                      role="button"
+                      tabIndex={!editing && f.missing ? -1 : 0}
+                      aria-disabled={!editing && (busy || f.missing || !selectable)}
+                      aria-label={`${f.label || f.id}, ID ${f.id}`}
+                      aria-pressed={on}
+                      className={`stage-fixture ${on ? "selected" : ""}`}
+                      transform={`translate(${sx} ${sy})`}
+                      onClick={(e) => {
+                        if (!editing || e.detail === 0) choose(f, e);
+                      }}
+                      onKeyDown={(e) => {
+                        if (["Enter", " "].includes(e.key)) {
+                          e.preventDefault();
+                          choose(f, e);
+                        }
+                      }}
+                      onPointerDown={(e) => {
+                        if (editing) begin(e, "move", f);
+                      }}
                     >
-                      {f.id}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
+                      <title>
+                        {f.label}
+                        {hasZ ? ` · Z ${shownF.z}m` : ""} ·{" "}
+                        {v.source === "simulation"
+                          ? t("hall.mockModel")
+                          : v.source === "readback"
+                            ? t("hall.readback")
+                            : v.source === "last"
+                              ? t("hall.lastKnown")
+                              : t("evidence.unconfirmed")}
+                      </title>
+                      <g data-fixture-visual transform={visualScale !== 1 ? `scale(${visualScale})` : undefined}>
+                        <rect
+                          data-hall-hit={!editing && !f.missing ? "" : undefined}
+                          x={-hitW / 2}
+                          y={-hitH / 2}
+                          width={hitW}
+                          height={hitH}
+                          rx="8"
+                          transform={kind === "bar" ? `rotate(${angle})` : undefined}
+                          fill={on ? "rgba(180, 156, 250, 0.16)" : "transparent"}
+                          stroke={candidate === f.id ? "#f7de9e" : on ? "#c1a5ff" : "none"}
+                          strokeWidth={candidate === f.id || (on && pickingMany) ? 2 : 1.5}
+                        />
+                        {isLit && !beams && (
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r={kind === "bar" ? 14 : 15}
+                            fill={`url(#spot-${f.id})`}
+                            opacity={clamp(v.dim / 100, 0.18, 0.85)}
+                            pointerEvents="none"
+                          />
+                        )}
+                        <g transform={`rotate(${angle}) translate(${-w / 2} ${-h / 2})`}>{glyph(f)}</g>
+                        {ids && (
+                          <text
+                            x="0"
+                            y={idY}
+                            textAnchor="middle"
+                            fontSize="10"
+                            fontWeight={on ? "700" : "600"}
+                            fill={on ? "#efe6ff" : isLit ? glowColor : "#969cb8"}
+                            fillOpacity={on ? 1 : isLit ? 0.92 : 0.88}
+                          >
+                            {f.id}
+                          </text>
+                        )}
+                      </g>
+                    </g>
+                  </React.Fragment>
+                );
+              })}
             {editing &&
               selection.length === 1 &&
               positioned
                 .filter((f) => selection.includes(f.id))
                 .map((f) => {
-                  const shown = ghost?.id === f.id ? { ...f, ...ghost } : f;
-                  const [x, y] = p(shown.x, shown.y);
+                  const shown = effectiveFixture(f);
+                  const [x, y] = p(shown.x, shown.y, is3D ? fixtureZOf(shown) : 0);
                   const angle = fixtureAngle(shown, visuals[f.id] || fixtureKind(f), hall);
+                  const screenAngle = angle + (is3D ? camera.yaw : 0);
                   const scale = editorScale;
                   const radius = 42 / scale;
-                  const r = (angle * Math.PI) / 180;
+                  const r = (screenAngle * Math.PI) / 180;
                   const hx = x + Math.sin(r) * radius;
                   const hy = y - Math.cos(r) * radius;
                   return (
@@ -1017,7 +1785,7 @@ export default function Stage({
                           if (!locked && ["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(e.key)) {
                             e.preventDefault();
                             e.stopPropagation();
-                            const delta = (e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 1) * (e.shiftKey ? 15 : 0.1);
+                            const delta = (e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 1) * (e.shiftKey ? 0.1 : 15);
                             onPlace?.({ id: f.id, x: f.x, y: f.y, rot: Math.round(((angle + delta + 360) % 360) * 10) / 10 });
                           }
                         }}
@@ -1031,6 +1799,287 @@ export default function Stage({
                     </g>
                   );
                 })}
+            {/* Selected truss A/B handles rendered above fixtures so bound fixtures never occlude them */}
+            {editing &&
+              selectedTrussId &&
+              trusses
+                .filter((tr) => tr.id === selectedTrussId)
+                .map((tr) => {
+                  const shownTr = trussGhost?.id === tr.id ? { ...tr, ...trussGhost } : tr;
+                  const tz = is3D ? trussZOf(shownTr) : 0;
+                  const [tx1, ty1] = p(shownTr.x1, shownTr.y1, tz);
+                  const [tx2, ty2] = p(shownTr.x2, shownTr.y2, tz);
+                  const handleScale = Math.max(0.4, editorScale);
+                  return (
+                    <g key={`truss-handles-${tr.id}`} data-truss-handles={tr.id}>
+                      {[
+                        ["a", tx1, ty1, "A"],
+                        ["b", tx2, ty2, "B"],
+                      ].map(([endKey, hx, hy, tag]) => (
+                        <g
+                          key={endKey}
+                          data-truss-handle={endKey}
+                          transform={`translate(${hx} ${hy})`}
+                          style={{ cursor: locked ? "default" : "grab" }}
+                          onPointerDown={(e) => begin(e, `move-truss-${endKey}`, tr)}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <circle r={16 / handleScale} fill="transparent" />
+                          <circle
+                            r={6.5 / handleScale}
+                            fill="#38bdf8"
+                            stroke="#0f172a"
+                            strokeWidth={1.8 / handleScale}
+                          />
+                          <text
+                            x="0"
+                            y={-10 / handleScale}
+                            textAnchor="middle"
+                            fontSize={9.5 / handleScale}
+                            fontWeight="700"
+                            fill="#e0f2fe"
+                            stroke="#0f172a"
+                            strokeWidth={2.2 / handleScale}
+                            paintOrder="stroke"
+                            pointerEvents="none"
+                          >
+                            {tag}
+                          </text>
+                        </g>
+                      ))}
+                    </g>
+                  );
+                })}
+            {/* Focus markers layer */}
+            {(editing || showMarkers) &&
+              focusMarkers.map((m) => {
+                const shownM = markerGhost?.id === m.id ? { ...m, ...markerGhost } : m;
+                const [mx, my] = p(shownM.x, shownM.y);
+                const calIds = calibratedHeadIds(m, fixtures, state.config);
+                const color = m.color || "#f59e0b";
+                const isSelected = editing ? selectedMarkerId === m.id : openMarkerId === m.id;
+                return (
+                  <g
+                    key={m.id}
+                    data-focus-marker={m.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${m.label} (${t("focus.calibratedCount", { count: calIds.length })})`}
+                    aria-pressed={isSelected}
+                    className={`stage-focus-marker ${isSelected ? "selected" : ""}`}
+                    transform={`translate(${mx} ${my})`}
+                    style={{ cursor: followActive ? "crosshair" : editing ? "grab" : "pointer" }}
+                    onPointerDown={(e) => {
+                      if (editing) begin(e, "move-marker", m);
+                    }}
+                    onClick={(e) => {
+                      if (editing) {
+                        if (e.detail === 0) onSelectMarker?.(m);
+                        return;
+                      }
+                      e.stopPropagation();
+                      if (followActive || pickingMany) return;
+                      if (selection.length > 0) {
+                        setOpenMarkerId(null);
+                        onAimMarker?.(m, selection);
+                      } else {
+                        setOpenMarkerId((prev) => (prev === m.id ? null : m.id));
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (["Enter", " "].includes(e.key)) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (editing) {
+                          onSelectMarker?.(m);
+                        } else if (!followActive && !pickingMany) {
+                          if (selection.length > 0) {
+                            setOpenMarkerId(null);
+                            onAimMarker?.(m, selection);
+                          } else {
+                            setOpenMarkerId((prev) => (prev === m.id ? null : m.id));
+                          }
+                        }
+                      }
+                    }}
+                  >
+                    <circle r="20" fill="transparent" />
+                    {/* Subtle crosshair ticks */}
+                    <path
+                      d="M 0 -19 L 0 -13 M 0 13 L 0 19 M -19 0 L -13 0 M 13 0 L 19 0"
+                      stroke={color}
+                      strokeWidth={isSelected ? "2" : "1.3"}
+                      strokeOpacity={isSelected ? "0.95" : "0.6"}
+                      pointerEvents="none"
+                    />
+                    {/* Diamond body */}
+                    <polygon
+                      points="0,-14 14,0 0,14 -14,0"
+                      fill="#141826"
+                      fillOpacity="0.92"
+                      stroke={color}
+                      strokeWidth={isSelected ? "2.4" : "1.6"}
+                    />
+                    {isSelected && (
+                      <polygon
+                        points="0,-18 18,0 0,18 -18,0"
+                        fill="none"
+                        stroke={color}
+                        strokeWidth="1.2"
+                        strokeOpacity="0.45"
+                        pointerEvents="none"
+                      />
+                    )}
+                    <g transform="translate(-6 -6)" color={color} pointerEvents="none">
+                      <Icon name={m.icon || "target"} size={12} />
+                    </g>
+                    {/* Calibrated count pill */}
+                    <g transform="translate(13 -12)" pointerEvents="none">
+                      <circle
+                        r="7.5"
+                        fill={calIds.length > 0 ? color : "#262b40"}
+                        stroke="#10131f"
+                        strokeWidth="1.5"
+                      />
+                      <text
+                        x="0"
+                        y="3"
+                        textAnchor="middle"
+                        fontSize="8.5"
+                        fontWeight="700"
+                        fill={calIds.length > 0 ? "#10131f" : "#9aa1bd"}
+                      >
+                        {calIds.length}
+                      </text>
+                    </g>
+                    {/* Marker label */}
+                    <text
+                      x="0"
+                      y="25"
+                      textAnchor="middle"
+                      fontSize="10"
+                      fontWeight={isSelected ? "700" : "600"}
+                      fill={isSelected ? "#ffffff" : "#e5e8f7"}
+                      stroke="#10131f"
+                      strokeWidth="3"
+                      paintOrder="stroke"
+                      pointerEvents="none"
+                    >
+                      {m.label}
+                    </text>
+                  </g>
+                );
+              })}
+            {/* Followspot active overlay (sightlines, head rings, live reticle) */}
+            {!editing && followActive && (
+              <g className="stage-follow-layer" pointerEvents="none">
+                {followHeadIds.map((fid) => {
+                  const hf = positioned.find((x) => x.id === fid);
+                  if (!hf) return null;
+                  const [hx, hy] = p(hf.x, hf.y, is3D ? fixtureZOf(hf) : 0);
+                  const [tx, ty] = followTarget ? p(followTarget[0], followTarget[1], 0) : [hx, hy];
+                  return (
+                    <React.Fragment key={`flw-${fid}`}>
+                      <circle
+                        cx={hx}
+                        cy={hy}
+                        r="19"
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeWidth="1.8"
+                        strokeDasharray="4 3"
+                        opacity="0.85"
+                      />
+                      {followTarget && (
+                        <line
+                          x1={hx}
+                          y1={hy}
+                          x2={tx}
+                          y2={ty}
+                          stroke="#f59e0b"
+                          strokeWidth="1.4"
+                          strokeDasharray="5 4"
+                          strokeOpacity="0.65"
+                        />
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+                {followTarget &&
+                  (() => {
+                    const [tx, ty] = p(followTarget[0], followTarget[1]);
+                    return (
+                      <g transform={`translate(${tx} ${ty})`} data-follow-reticle>
+                        <circle r="18" fill="rgba(245, 158, 11, 0.14)" stroke="#f59e0b" strokeWidth="1.8" />
+                        <circle r="4" fill="#f59e0b" />
+                        <path
+                          d="M 0 -26 L 0 -10 M 0 10 L 0 26 M -26 0 L -10 0 M 10 0 L 26 0"
+                          stroke="#f59e0b"
+                          strokeWidth="1.6"
+                        />
+                      </g>
+                    );
+                  })()}
+              </g>
+            )}
+            {/* Smart Guides overlay (Layout mode) */}
+            {editing && guides.length > 0 && (
+              <g data-smart-guides pointerEvents="none">
+                {guides.map((g, idx) => {
+                  const [x1, y1] = p(g.x1, g.y1);
+                  const [x2, y2] = p(g.x2, g.y2);
+                  const stroke =
+                    g.source === "truss"
+                      ? "#38bdf8"
+                      : g.source === "spacing"
+                        ? "#34d399"
+                        : g.source === "stage"
+                          ? "#f59e0b"
+                          : "#f472b6";
+                  const sw = Math.max(0.8, 1.35 / Math.max(0.4, editorScale));
+                  return (
+                    <React.Fragment key={idx}>
+                      <line
+                        x1={x1}
+                        y1={y1}
+                        x2={x2}
+                        y2={y2}
+                        stroke={stroke}
+                        strokeWidth={sw}
+                        strokeDasharray={g.kind === "spacing" ? `${4 / Math.max(0.4, editorScale)} ${3 / Math.max(0.4, editorScale)}` : `${5 / Math.max(0.4, editorScale)} ${3 / Math.max(0.4, editorScale)}`}
+                        strokeOpacity="0.92"
+                      />
+                      {g.kind === "spacing" && Number.isFinite(g.midX) && Number.isFinite(g.midY) && (() => {
+                        const [mx, my] = p(g.midX, g.midY);
+                        const tick = 5 / Math.max(0.4, editorScale);
+                        return (
+                          <g stroke={stroke} strokeWidth={sw}>
+                            <circle cx={x1} cy={y1} r={tick * 0.5} fill={stroke} />
+                            <circle cx={mx} cy={my} r={tick * 0.5} fill={stroke} />
+                            <circle cx={x2} cy={y2} r={tick * 0.5} fill={stroke} />
+                          </g>
+                        );
+                      })()}
+                    </React.Fragment>
+                  );
+                })}
+              </g>
+            )}
+            {/* Marquee selection rectangle */}
+            {marqueeRect && (
+              <rect
+                data-marquee-box
+                x={Math.min(marqueeRect.x1, marqueeRect.x2)}
+                y={Math.min(marqueeRect.y1, marqueeRect.y2)}
+                width={Math.abs(marqueeRect.x2 - marqueeRect.x1)}
+                height={Math.abs(marqueeRect.y2 - marqueeRect.y1)}
+                fill="rgba(180, 156, 250, 0.14)"
+                stroke="#c1a5ff"
+                strokeWidth={Math.max(0.9, 1.5 / Math.max(0.4, editorScale))}
+                strokeDasharray={`${5 / Math.max(0.4, editorScale)} ${3 / Math.max(0.4, editorScale)}`}
+                pointerEvents="none"
+              />
+            )}
           </g>
         </svg>
 
@@ -1038,9 +2087,189 @@ export default function Stage({
           <div className="stage-empty">{t(state.status?.mock ? "hall.connectingMock" : "hall.connectingDesk")}</div>
         )}
 
-        {/* Cluster 1 (Top-Right): Multi + View Popover (Hall mode only) */}
+        {/* Marker Popover (Hall mode, when no fixtures selected) */}
+        {openMarker && (() => {
+          const calIds = calibratedHeadIds(openMarker, fixtures, state.config);
+          let left = "50%", topPx = "40%";
+          if (svg.current && geometry.current && viewport.current) {
+            const ctm = geometry.current.getScreenCTM();
+            const vp = viewport.current.getBoundingClientRect();
+            if (ctm) {
+              const [mx, my] = p(openMarker.x, openMarker.y);
+              const pt = svg.current.createSVGPoint();
+              pt.x = mx;
+              pt.y = my;
+              const screen = pt.matrixTransform(ctm);
+              left = `${Math.round(screen.x - vp.left)}px`;
+              topPx = `${Math.round(screen.y - vp.top)}px`;
+            }
+          }
+          return (
+            <Popover
+              isOpen
+              onOpenChange={(open) => {
+                if (!open) setOpenMarkerId(null);
+              }}
+              placement="below"
+              alignment="center"
+              presentation="popover"
+              padding={3}
+              width={248}
+              label={openMarker.label}
+              className="focus-marker-popover"
+              content={
+                <div className="focus-marker-pop-body" data-marker-popover={openMarker.id}>
+                  <div className="focus-marker-pop-head">
+                    <span className="focus-marker-pop-title">
+                      <span style={{ color: openMarker.color || "#f59e0b", display: "inline-flex" }}>
+                        <Icon name={openMarker.icon || "target"} size={15} />
+                      </span>
+                      <strong>{openMarker.label}</strong>
+                    </span>
+                    <Badge
+                      variant={calIds.length > 0 ? "success" : "neutral"}
+                      label={t("focus.calibratedCount", { count: calIds.length })}
+                    />
+                  </div>
+                  <div className="focus-marker-pop-actions">
+                    <Button
+                      label={t("focus.aimAll", { count: calIds.length })}
+                      variant="primary"
+                      size="sm"
+                      width="100%"
+                      isDisabled={calIds.length === 0 || !onAimMarker}
+                      onClick={() => {
+                        setOpenMarkerId(null);
+                        onAimMarker?.(openMarker);
+                      }}
+                    />
+                    <Button
+                      label={t("focus.selectCalibrated")}
+                      variant="secondary"
+                      size="sm"
+                      width="100%"
+                      isDisabled={calIds.length === 0 || !onSelectMarkerHeads}
+                      onClick={() => {
+                        setOpenMarkerId(null);
+                        onSelectMarkerHeads?.(calIds);
+                      }}
+                    />
+                    <Button
+                      label={t("focus.calibrateShort")}
+                      variant="ghost"
+                      size="sm"
+                      width="100%"
+                      isDisabled={!onCalibrateMarker}
+                      onClick={() => {
+                        setOpenMarkerId(null);
+                        onCalibrateMarker?.(openMarker.id);
+                      }}
+                    />
+                  </div>
+                </div>
+              }
+            >
+              {(triggerProps) => (
+                <span
+                  {...triggerProps}
+                  className="focus-marker-pop-anchor"
+                  style={{ left, top: topPx }}
+                />
+              )}
+            </Popover>
+          );
+        })()}
+
+        {/* Followspot or Marquee active status bar (Top-Left, Hall mode) */}
+        {!editing && followActive && (
+          <div className="stage-follow-status" role="status" data-follow-status>
+            <Badge variant="accent" label={t("focus.followActiveBadge", { count: followHeadIds.length })} />
+            {followPanWrapIds.length > 0 && (
+              <Badge
+                variant="warning"
+                label={t("focus.panWrapWarning", {
+                  ids: followPanWrapIds.map((id) => `#${id}`).join(", "),
+                })}
+              />
+            )}
+            <span className="stage-follow-hint">{t("focus.followHint")}</span>
+          </div>
+        )}
+        {!editing && !followActive && marqueeActive && (
+          <div className="stage-follow-status" role="status" data-marquee-status>
+            <Badge variant="accent" label={t("layout.marquee")} />
+            <span className="stage-follow-hint">{t("layout.marqueeFooterHint")}</span>
+          </div>
+        )}
+
+        {/* Cluster 1 (Top-Right): Orbit 3D + Follow + Marquee + Multi + View Popover (Hall mode only) */}
         {!editing && (
           <div className="stage-floating-top">
+            {is3D && (
+              <button
+                type="button"
+                data-orbit-toggle=""
+                className={`stage-pill ${orbitActive ? "active" : ""}`}
+                aria-pressed={orbitActive}
+                title={t("hall.orbit3dTitle")}
+                onClick={() => {
+                  closeDetail(false);
+                  setGroupsOpen(false);
+                  setViewOpen(false);
+                  setOpenMarkerId(null);
+                  if (followActive) setFollowActive?.(false);
+                  if (marqueeActive) setMarqueeActive?.(false);
+                  setOrbitActive((v) => !v);
+                }}
+              >
+                <Icon name="orbit" size={13} />
+                <span>{t("hall.orbit3d")}</span>
+              </button>
+            )}
+            {setFollowActive && (
+              <button
+                type="button"
+                data-follow-toggle
+                className={`stage-pill stage-pill-follow ${followActive ? "active" : ""}`}
+                aria-pressed={followActive}
+                disabled={followDisabled || pickingMany || followReadyCount === 0}
+                title={
+                  followReadyCount === 0
+                    ? t("focus.followNeed3")
+                    : followDisabledTitle || t("focus.followBtn")
+                }
+                onClick={() => {
+                  closeDetail(false);
+                  setGroupsOpen(false);
+                  setViewOpen(false);
+                  setOpenMarkerId(null);
+                  setFollowActive((v) => !v);
+                }}
+              >
+                <Icon name="target" size={13} />
+                <span>{t("focus.followBtn")}</span>
+              </button>
+            )}
+            {setMarqueeActive && (
+              <button
+                type="button"
+                data-marquee-toggle
+                className={`stage-pill ${marqueeActive ? "active" : ""}`}
+                aria-pressed={marqueeActive}
+                title={t("layout.marqueeTitle")}
+                disabled={busy || !selectable}
+                onClick={() => {
+                  closeDetail(false);
+                  setGroupsOpen(false);
+                  setViewOpen(false);
+                  setOpenMarkerId(null);
+                  setMarqueeActive((v) => !v);
+                }}
+              >
+                <Icon name="marquee" size={13} />
+                <span>{t("layout.marquee")}</span>
+              </button>
+            )}
             {onStartDraft && (
               <button
                 ref={multiToggle}
@@ -1048,11 +2277,12 @@ export default function Stage({
                 className={`stage-pill ${pickingMany ? "active" : ""}`}
                 aria-pressed={pickingMany}
                 title={t("hall.multiSelect")}
-                disabled={pickingMany || busy || !selectable}
+                disabled={pickingMany || busy || !selectable || followActive}
                 onClick={() => {
                   closeDetail(false);
                   setGroupsOpen(false);
                   setViewOpen(false);
+                  setOpenMarkerId(null);
                   onStartDraft();
                 }}
               >
@@ -1099,14 +2329,14 @@ export default function Stage({
                       <span className="stage-view-label">{t("hall.projection")}</span>
                       <ButtonGroup label={t("hall.projection")} size="sm" className="stage-view-segments">
                         <Button
-                          label={t("hall.perspective")}
+                          label={t("hall.view3d")}
                           variant={!top ? "primary" : "secondary"}
                           size="sm"
                           aria-pressed={!top}
                           onClick={() => setTop(false)}
                         />
                         <Button
-                          label={t("hall.top")}
+                          label={t("hall.view2d")}
                           variant={top ? "primary" : "secondary"}
                           size="sm"
                           aria-pressed={top}
@@ -1114,6 +2344,29 @@ export default function Stage({
                         />
                       </ButtonGroup>
                     </div>
+                    {setCompactIcons && (
+                      <div className="stage-view-section">
+                        <span className="stage-view-label">{t("hall.iconSize")}</span>
+                        <ButtonGroup label={t("hall.iconSize")} size="sm" className="stage-view-segments">
+                          <Button
+                            data-icon-size="normal"
+                            label={t("hall.iconsNormal")}
+                            variant={!compactIcons ? "primary" : "secondary"}
+                            size="sm"
+                            aria-pressed={!compactIcons}
+                            onClick={() => setCompactIcons(false)}
+                          />
+                          <Button
+                            data-icon-size="compact"
+                            label={t("hall.iconsCompact")}
+                            variant={compactIcons ? "primary" : "secondary"}
+                            size="sm"
+                            aria-pressed={compactIcons}
+                            onClick={() => setCompactIcons(true)}
+                          />
+                        </ButtonGroup>
+                      </div>
+                    )}
                     <div className="stage-view-switches">
                       <Switch
                         label={t("hall.showIdsLabel")}
@@ -1133,6 +2386,28 @@ export default function Stage({
                         value={beams}
                         onChange={setBeams}
                       />
+                      {setShowMarkers && (
+                        <Switch
+                          label={t("focus.showMarkersLabel")}
+                          labelPosition="start"
+                          labelSpacing="spread"
+                          size="sm"
+                          width="100%"
+                          value={showMarkers}
+                          onChange={setShowMarkers}
+                        />
+                      )}
+                      {setShowTrusses && (
+                        <Switch
+                          label={t("truss.showLabel")}
+                          labelPosition="start"
+                          labelSpacing="spread"
+                          size="sm"
+                          width="100%"
+                          value={showTrusses}
+                          onChange={setShowTrusses}
+                        />
+                      )}
                     </div>
                     <small className="stage-view-footnote">
                       {state.status?.mock ? t("hall.mockLightingHint") : t("hall.liveLightingHint")}
@@ -1244,6 +2519,7 @@ export default function Stage({
             ref={detailsPanel}
             className={`local-detail ${editing ? "" : "hall-popup hall-candidates"}`}
             data-shortcut-layer="local-area"
+            data-cluster-popup=""
             role="region"
             aria-label={t(editing ? "hall.zoomedArea" : "hall.chooseFixture")}
           >
@@ -1254,30 +2530,91 @@ export default function Stage({
               </button>
             </div>
             <div className="detail-fixtures">
-              {candidates.map((f) => (
-                <button
-                  key={f.id}
-                  aria-label={editing ? t("hall.pickFixtureId", { id: f.id }) : `${f.label || f.id}, ID ${f.id}`}
-                  aria-pressed={selection.includes(f.id)}
-                  disabled={!editing && (busy || !selectable)}
-                  onFocus={() => !editing && setCandidate(f.id)}
-                  onBlur={() => setCandidate(null)}
-                  onPointerEnter={() => !editing && setCandidate(f.id)}
-                  onPointerLeave={(e) => {
-                    if (document.activeElement !== e.currentTarget) setCandidate(null);
-                  }}
-                  onClick={(e) => {
-                    onSelect(f.id, e.shiftKey);
-                    if (!editing) closeDetail();
-                  }}
-                >
-                  {glyph(f, "catalog")}
-                  <span>
-                    {!editing && <strong>{f.label || f.id}</strong>}ID {f.id}
-                  </span>
-                </button>
-              ))}
+              {candidates.map((f) => {
+                const checked = selection.includes(f.id);
+                if (!editing) {
+                  return (
+                    <div
+                      key={f.id}
+                      className={`cluster-row ${checked ? "selected" : ""}`}
+                      data-cluster-fixture={f.id}
+                      onPointerEnter={() => setCandidate(f.id)}
+                      onPointerLeave={() => setCandidate((prev) => (prev === f.id ? null : prev))}
+                      onFocus={() => setCandidate(f.id)}
+                      onBlur={() => setCandidate((prev) => (prev === f.id ? null : prev))}
+                    >
+                      <CheckboxInput
+                        label={`${f.label || f.id} · ID ${f.id}`}
+                        isLabelHidden
+                        value={checked}
+                        isDisabled={busy || !selectable}
+                        onChange={(nextChecked) => {
+                          const nextIds = nextChecked
+                            ? [...new Set([...selection, f.id])]
+                            : selection.filter((id) => id !== f.id);
+                          if (onSelectMany) onSelectMany(nextIds);
+                          else onSelect(f.id, true);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="cluster-row-btn"
+                        aria-label={`${f.label || f.id}, ID ${f.id}`}
+                        aria-pressed={checked}
+                        disabled={busy || !selectable}
+                        onClick={() => {
+                          const nextIds = checked
+                            ? selection.filter((id) => id !== f.id)
+                            : [...new Set([...selection, f.id])];
+                          if (onSelectMany) onSelectMany(nextIds);
+                          else onSelect(f.id, true);
+                        }}
+                      >
+                        {glyph(f, "catalog")}
+                        <span>
+                          <strong>{f.label || f.id}</strong>ID {f.id}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                }
+                return (
+                  <button
+                    key={f.id}
+                    aria-label={t("hall.pickFixtureId", { id: f.id })}
+                    aria-pressed={checked}
+                    onClick={(e) => {
+                      onSelect(f.id, e.shiftKey);
+                    }}
+                  >
+                    {glyph(f, "catalog")}
+                    <span>ID {f.id}</span>
+                  </button>
+                );
+              })}
             </div>
+            {!editing && (
+              <div className="cluster-actions">
+                <Button
+                  data-cluster-select-all=""
+                  label={t("hall.selectAllCluster", { count: candidates.length })}
+                  variant="primary"
+                  size="sm"
+                  isDisabled={busy || !selectable}
+                  onClick={() => {
+                    const clusterIds = candidates.map((c) => c.id);
+                    if (onSelectMany) onSelectMany(clusterIds);
+                    else clusterIds.forEach((id, i) => onSelect(id, i > 0));
+                  }}
+                />
+                <Button
+                  label={t("hall.clusterApply")}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => closeDetail()}
+                />
+              </div>
+            )}
             {editing && <small>{t("hall.areaHint")}</small>}
           </div>
         )}
@@ -1305,9 +2642,15 @@ export default function Stage({
 
       {editing && (
         <div className="stage-footer">
-          <span>
-            <kbd>Shift</kbd> {t("hall.gestureHint")}
-          </span>
+          {marqueeActive ? (
+            <span className="stage-footer-marquee" data-marquee-hint="">
+              {t("layout.marqueeFooterHint")}
+            </span>
+          ) : (
+            <span>
+              <kbd>Shift</kbd> {t("hall.gestureHint")} · {t("hall.orbitHint")}
+            </span>
+          )}
           <div>
             <button aria-pressed={ids} className={ids ? "on" : ""} onClick={() => setIds(!ids)}>
               ID

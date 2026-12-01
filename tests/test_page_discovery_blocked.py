@@ -62,7 +62,7 @@ def test_new_scene_failure_before_store_cleans_up_scene_write_journal(bridge_cfg
         assert ask(ws, {"a": "select_fixtures", "ids": [12]})["ok"]
         original = mock._reply
         def fail_select(text):
-            if text == "Fixture 12":
+            if text.startswith("Fixture "):
                 return "Error #72: COMMAND NOT EXECUTED\r\n[Channel]>"
             return original(text)
         mock._reply = fail_select

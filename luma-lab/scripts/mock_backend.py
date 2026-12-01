@@ -41,6 +41,18 @@ def main():
         config_path.write_text(json.dumps(cfg,ensure_ascii=False,indent=2))
         settings_path.write_text(json.dumps(settings,ensure_ascii=False,indent=2))
     # Even after editing settings, listeners and every outbound socket stay isolated.
+    cfg_existing = json.loads(config_path.read_text())
+    head_map = cfg_existing.get('dmx_map', {}).get('1 Demo Head')
+    if isinstance(head_map, dict) and 'pos_channels' not in head_map:
+        head_map['pos_channels'] = {
+            'pan': {'coarse': 5, 'fine': 6, 'physfrom': -270.0, 'physto': 270.0},
+            'tilt': {'coarse': 7, 'fine': 8, 'physfrom': -135.0, 'physto': 135.0},
+            'zoom': {'coarse': 9},
+            'focus': {'coarse': 10},
+        }
+        if 'pos' not in head_map.get('has', []):
+            head_map['has'] = sorted(set(head_map.get('has', [])) | {'pos'})
+        config_path.write_text(json.dumps(cfg_existing, ensure_ascii=False, indent=2))
     readback = os.environ.get('LUMA_MOCK_READBACK') == '1'
     settings=json.loads(settings_path.read_text());settings.update(bind='127.0.0.1',port=ports[0],simple_port=ports[1])
     if readback:

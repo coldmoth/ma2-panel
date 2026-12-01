@@ -4,6 +4,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Action, Range, Empty, Modal } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { bridge } from "./client.mjs";
@@ -550,16 +551,27 @@ export function RecordSceneModal({ state, onClose }) {
   const fixtures = state.config?.fixtures || [];
   const selectedFixtures = fixtures.filter((f) => state.selected.includes(f.id) && !f.missing);
   const storeExecs = state.status?.safety?.store || [];
+  const allowedFixtureIds = state.status?.safety?.fixtures || [];
   const mode = state.status?.safety?.mode;
+  const hallFixtures = fixtures.filter(
+    (f) => !f.missing && !f.service && (mode === "full" || allowedFixtureIds.includes(f.id)),
+  );
   const storePages = [...new Set(storeExecs.map((ex) => Number(String(ex).split(".")[0])).filter((n) => Number.isInteger(n) && n >= 1 && n <= 999))].sort((a, b) => a - b);
   const defaultPage = storePages[0] || Number(state.config?.pages?.[0]?.n) || 1;
   const [name, setName] = useState("");
   const [page, setPage] = useState(defaultPage);
+  const [onlySelected, setOnlySelected] = useState(false);
   const [requestId, setRequestId] = useState(null);
   const [localError, setLocalError] = useState("");
   const [saving, setSaving] = useState(false);
   const activeRequest = useRef(null);
   const consumed = useRef(false);
+
+  useEffect(() => {
+    if (onlySelected && selectedFixtures.length === 0) {
+      setOnlySelected(false);
+    }
+  }, [onlySelected, selectedFixtures.length]);
 
   const slot = requestId && state.sceneSlot?.request === requestId ? state.sceneSlot : null;
   const findBlock = bridge.blockReason("scene_slot_find");
@@ -614,8 +626,12 @@ export function RecordSceneModal({ state, onClose }) {
       setLocalError(t(hasQuotes ? "scenes.recordNoQuotes" : "scenes.recordNameRequired"));
       return;
     }
-    if (!selectedFixtures.length) {
+    if (onlySelected && !selectedFixtures.length) {
       setLocalError(t("scenes.recordSelectFixtures"));
+      return;
+    }
+    if (!onlySelected && !hallFixtures.length) {
+      setLocalError(t("scenes.recordNoHallFixtures"));
       return;
     }
     if (highlightBusy) {
@@ -628,15 +644,25 @@ export function RecordSceneModal({ state, onClose }) {
     }
     setSaving(true);
     const offerPage = Number(String(slot.exec).split(".")[0]) || pageInt;
+    const payload = {
+      a: "scene_create",
+      label: trimmedName,
+      page: offerPage,
+      exec: slot.exec,
+      confirm: slot.exec,
+      token: slot.token,
+      scope: onlySelected ? "selected" : "all",
+      clear_after: true,
+    };
     try {
-      await bridge.control({
-        a: "scene_create",
-        label: trimmedName,
-        page: offerPage,
-        exec: slot.exec,
-        confirm: slot.exec,
-        token: slot.token,
-      });
+      if (onlySelected) {
+        await bridge.control(payload);
+      } else {
+        await bridge.action(payload);
+      }
+      if (bridge.state.selected.length > 0) {
+        bridge.forgetSelection();
+      }
       consumed.current = true;
       activeRequest.current = null;
       onClose();
@@ -652,11 +678,12 @@ export function RecordSceneModal({ state, onClose }) {
 
   const searching = slot?.state === "searching";
   const readyOffer = slot?.state === "ready" && slot.exec && slot.token;
+  const targetCount = onlySelected ? selectedFixtures.length : hallFixtures.length;
   const canRecord =
     !saving &&
     !createBlock &&
     !highlightBusy &&
-    selectedFixtures.length > 0 &&
+    targetCount > 0 &&
     Boolean(trimmedName) &&
     !hasQuotes &&
     Boolean(readyOffer);
@@ -677,7 +704,7 @@ export function RecordSceneModal({ state, onClose }) {
         )}
         <div className="record-scene-selection">
           <span>{t("scenes.recordSelected")}</span>
-          {selectedFixtures.length > 0 ? (
+          {onlySelected ? (
             <strong>
               {t("shell.fixtureCount", { count: selectedFixtures.length })}
               <small>
@@ -686,9 +713,21 @@ export function RecordSceneModal({ state, onClose }) {
                 {selectedFixtures.length > 4 ? ` +${selectedFixtures.length - 4}` : ""}
               </small>
             </strong>
+          ) : hallFixtures.length > 0 ? (
+            <strong data-record-scope="all">
+              {t("scenes.recordWholeHall", { count: hallFixtures.length })}
+            </strong>
           ) : (
-            <strong className="warn">{t("scenes.recordSelectFixtures")}</strong>
+            <strong className="warn">{t("scenes.recordNoHallFixtures")}</strong>
           )}
+          <div className="record-scene-scope-toggle">
+            <CheckboxInput
+              label={t("scenes.recordOnlySelected", { count: selectedFixtures.length })}
+              value={onlySelected}
+              isDisabled={saving || selectedFixtures.length === 0}
+              onChange={setOnlySelected}
+            />
+          </div>
         </div>
         <div className="record-scene-grid">
           <label htmlFor={nameId}>

@@ -31,6 +31,22 @@ const paths = {
   undo: "M4 9h10a5 5 0 1 1 0 10H10 M8 5 4 9l4 4",
   redo: "M20 9H10a5 5 0 1 0 0 10h4 M16 5l4 4-4 4",
   download: "M12 3v12 M7 10l5 5 5-5 M4 19h16",
+  target: "M12 2v4 M12 18v4 M2 12h4 M18 12h4 M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",
+  piano: "M3 5h18v14H3z M7 5v8 M11 5v8 M15 5v8 M19 5v8 M5 13h14",
+  mic: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z M19 10v2a7 7 0 0 1-14 0v-2 M12 19v3 M8 22h8",
+  person: "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z M5 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2",
+  podium: "M6 8h12l-1 4H7z M9 12v8 M15 12v8 M6 20h12 M12 4v4 M10 5h4",
+  truss: "M2 8h20 M2 16h20 M4 8l4 8 4-8 4 8 4-8",
+  marquee: "M4 7V4h3 M17 4h3v3 M20 17v3h-3 M7 20H4v-3 M10 4h4 M10 20h4 M4 10v4 M20 10v4",
+  magnet: "M6 3v7a6 6 0 0 0 12 0V3 M6 7h4 M14 7h4 M10 3v7a2 2 0 0 0 4 0V3",
+  clearProg: "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14 M10 11v5 M14 11v5",
+  alignH: "M3 12h18 M7 7h3v10H7z M14 9h3v6h-3z",
+  alignV: "M12 3v18 M7 7h10v3H7z M9 14h6v3H9z",
+  distributeH: "M4 4v16 M20 4v16 M10 7h4v10h-4z",
+  distributeV: "M4 4h16 M4 20h16 M7 10h10v4H7z",
+  lineUp: "M4 19L20 5 M6 17a1.5 1.5 0 1 0 0 .01 M12 12a1.5 1.5 0 1 0 0 .01 M18 7a1.5 1.5 0 1 0 0 .01",
+  orbit: "M12 2a10 10 0 1 0 10 10 M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
+  unlink: "M18.84 12.25 20.56 10.53a4 4 0 0 0-5.66-5.66l-1.72 1.72 M5.16 11.75 3.44 13.47a4 4 0 0 0 5.66 5.66l1.72-1.72 M8 2v3 M2 8h3 M16 19v3 M19 16h3",
 };
 const FILLED_ICONS = new Set(["stop", "play"]);
 export function Icon({ name, size = 18, ...props }) {

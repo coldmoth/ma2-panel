@@ -29,10 +29,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
 from .commands import (FULL, PLAN_WRITES, SIMPLE, SLIDERS, ActionError, apply_move, build, can_move, check_jog, check_move, exec_page, find, exec_verdict,
-                      head_lines, is_error_reply, load_config, movers, page_number, parse_executors, parse_label, parse_running,
+                      head_lines, is_error_reply, load_config, movers, page_number, parse_executors, parse_label, parse_running, scale,
                       absolute, check_dmx_map, check_uid, parse_address, parse_rdm_list, parse_type_footprints, parse_type_names, patch_plan, patch_rows, type_no, DMX_CANARY, DMX_CHUNK, dmx_lua, dmx_span, dmx_intervals, live_from_dmx, parse_dmx,
-                      parse_positions, parse_ma2_objects, group_slot_empty, mirrored, pan_flip, rel_lines, select_line, store_lines, targets, unrecognised_lines, validate_hall)
+                      parse_positions, parse_ma2_objects, group_slot_empty, mirrored, pan_flip, rel_lines, select_line, store_lines, targets, unrecognised_lines, validate_hall, validate_height_z, validate_truss_t, validate_truss_payload)
 from .fixtures import merge_fixtures, parse_export, parse_group_export, save_config
+from .focus import (calibration_points_for_fixture, deg_to_pct, dmx_to_head_pos, has_non_collinear,
+                    head_dmx_span, interpolate_head, pct_to_deg, validate_calibration, validate_marker_payload)
 from .migrations import SITE_KEYS, legacy_archive_path, migrate_config, merge_settings
 from .show_plans import auto_plan, read_plan, validate_auto_plan, plan_path as show_plan_path
 from .api import DIAG_HINTS, PROBE_COMMANDS, register as register_api  # noqa: F401 (PROBE_COMMANDS: tests)
@@ -68,18 +70,22 @@ def is_loopback(request: Request) -> bool:
 
 # «История»: names, and which actions change only the desk (shown in the list, not undone by the panel)
 HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Позиция", "jog": "Позиция", "nudge": "Позиция", "aim": "Позиция",
-                 "preset_go": "Пресет позиции", "zoom": "Zoom", "focus": "Focus", "strobe": "Стробоскоп", "scene_go": "Сцена",
+                 "preset_go": "Пресет позиции", "focus_marker_go": "Точка фокуса", "focus_follow": "Ведение цели",
+                 "zoom": "Zoom", "focus": "Focus", "strobe": "Стробоскоп", "scene_go": "Сцена",
                  "scene_off": "Сцена выкл", "blackout": "Затемнение", "blackout_clear": "Сброс затемнения", "scene_create": "Запись сцены", "scene_rename": "Имя сцены",
                  "scene_delete": "Удаление сцены", "page_save": "Имя страницы", "group_save": "Группа", "group_delete": "Удаление группы",
-                 "group_store_ma2": "Группа в MA2", "preset_save": "Пресет", "preset_delete": "Удаление пресета", "layout_save": "Расстановка",
+                 "group_store_ma2": "Группа в MA2", "preset_save": "Пресет", "preset_delete": "Удаление пресета",
+                 "focus_marker_save": "Точка фокуса", "focus_marker_delete": "Удаление точки фокуса", "focus_marker_calibrate": "Калибровка фокуса",
+                 "truss_save": "Ферма", "truss_delete": "Удаление фермы", "programmer_clear": "Сброс ручного",
+                 "layout_save": "Расстановка",
                  "hall_save": "Форма зала", "fixture_flag": "Прибор", "beam_home": "Луч", "beam_invert": "Луч", "dmx_map": "Каналы DMX",
                  "scenes_import": "Сцены из MA2", "fixtures_fetch": "Приборы из MA2", "ma2_import": "Группы и пресеты из MA2",
                  "show_load": "Загрузка шоу", "show_bind": "План шоу", "plan_copy": "Копия плана", "page_go": "Страница", "undo": "Откат"}
-HISTORY_LIGHT = {"dim", "color", "move", "jog", "nudge", "aim", "preset_go", "zoom", "focus", "strobe"}
+HISTORY_LIGHT = {"dim", "color", "move", "jog", "nudge", "aim", "preset_go", "focus_marker_go", "focus_follow", "zoom", "focus", "strobe"}
 SCENE_PLAYBACK = {"scene_go", "scene_off"}
 LIGHT_ACTIONS = HISTORY_LIGHT | SCENE_PLAYBACK | {"blackout", "master", "highlight", "highlight_off", "ma2_preset_go"}
 HISTORY_DESK = {"scene_go", "scene_off", "blackout", "scene_create", "scene_rename", "page_save", "group_store_ma2", "show_load",
-                "show_bind", "plan_copy", "page_go"}
+                "show_bind", "plan_copy", "page_go", "programmer_clear"}
 MISSING = object()
 
 
@@ -182,13 +188,15 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     sessions: dict[WebSocket, dict] = {}  # per tab: selection and the pan/tilt the gesture started from
     state = {"values_revision": 0, "plan_epoch": 0, "master": None, "read_freshness": {"fixtures": False, "ma2": False, "scenes": False}, "shown": {}, "tracked": True, "page": None, "show": {"name": None, "source": "unknown"}, "export_file": None, "loading": None, "live": {}, "dmx": {}, "dmx_read": None, "type_reads": {}, "rdm": None, "export_trace": None, "export_probe": None,
              "show_load": {"state": "idle", "name": None, "reason": ""}, "shows": {},
-             "sent": {}, "no_attr": {}}  # what the panels display, shared; sent: {fid: attrs the panel itself put into its programmer}
+             "sent": {}, "no_attr": {}, "panel_pos_cache": {}, "last_follow_at": None, "follow_last_sent": {}}  # what the panels display, shared; sent: {fid: attrs the panel itself put into its programmer}
     active_operations = {}
     operation = ContextVar("operation", default=None)
     bridge_epoch = uuid.uuid4().hex
     state["blackout_epoch"] = 0
     config_writes = {"scene_fade", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
-                     "preset_save", "preset_delete", "beam_home", "beam_invert", "dmx_map", "rdm_link",
+                     "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate",
+                     "truss_save", "truss_delete",
+                     "beam_home", "beam_invert", "dmx_map", "rdm_link",
                      "scene_create", "scene_rename", "scene_delete", "page_save", "scenes_import",
                      "ma2_import", "fixtures_fetch", "import_confirm_merge", "plan_copy", "show_bind",
                      "show_open_plan", "show_load", "patch_apply", "undo"}
@@ -275,6 +283,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if isinstance(name, str) and name != cfg.get("show") and name not in plans:
                 plans.append(name)
         return {"config": {**{k: cfg.get(k) for k in ("groups", "ma2groups", "ma2presets", "fixtures", "scenes", "plan", "hall", "presets", "attrs", "pages", "show", "fixtures_read", "dmx_map", "scene_order_version", "scene_fade", "ma2_layout")},
+                           "focus_markers": cfg.get("focus_markers", []),
+                           "trusses": cfg.get("trusses", []),
                            "dmx_map": {k: v for k, v in cfg.get("dmx_map", {}).items() if not v.get("stale") and not v.get("unsupported")},
                            "plans": plans, "revision": revision_token(), "patch": patch_rows(cfg["fixtures"])}}
 
@@ -426,6 +436,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         for entry in state["shown"].values():
             entry.pop("pan", None)
             entry.pop("tilt", None)
+        state["panel_pos_cache"].clear()
+        state["follow_last_sent"].clear()
         for session in sessions.values():
             session["base"] = None
 
@@ -788,6 +800,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if a == "store_scene":
             return reason("scene_overwrite_disabled", "перезапись существующей сцены отключена: запишите новую сцену в пустой executor")
         feature = {"move_start": "move", "nudge": "move", "jog": "move", "aim": "move", "preset_go": "move", "preset_save": "move",
+                   "focus_marker_go": "move", "focus_follow": "move",
                    "scene_go": "scenes", "scene_off": "scenes", "blackout": "scenes",
                    "scene_slot_find": "store", "scene_create": "store", "store_scene": "store"}.get(a, a)
         value = features.get(feature, True)
@@ -893,7 +906,20 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         check_ids(s["selection"])
         return list(s["selection"])
 
-    def remember(a, action, ids, values, s):
+    def _fixture_supports_beam(fixture, attr):
+        if fixture.get("missing"):
+            return False
+        if fixture.get("type") in state["no_attr"].get(attr, []):
+            return False
+        if any(str(p).lower() == attr for p in fixture.get("params") or []):
+            return True
+        profile = cfg.get("dmx_map", {}).get(fixture.get("type") or "", {})
+        if not profile or profile.get("stale") or profile.get("unsupported"):
+            return False
+        return attr in profile.get("has", []) or attr in (profile.get("pos_channels") or {})
+
+    def remember(a, action, ids, values, s, result_meta=None):
+        result_meta = result_meta or {}
         if a == "master":
             state["master"] = float(action["v"])
             sent_evidence.observe("master", state["master"])
@@ -922,12 +948,46 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             state["sent"].setdefault(fid, set()).update(v)
             for attr, value in v.items():
                 sent_evidence.observe(f"sent:{fid}:{attr}", value)
+        # Long-lived panel position cache (does not expire after 6 s; cleared only on ClearAll / show switch / disconnect)
+        if exact := result_meta.get("exact_pos"):
+            for fid, pos_vals in exact.items():
+                state["panel_pos_cache"].setdefault(fid, {}).update(pos_vals)
+                if a == "focus_follow":
+                    state["follow_last_sent"].setdefault(fid, {}).update(pos_vals)
+                else:
+                    state["follow_last_sent"].pop(fid, None)
+        elif rel := result_meta.get("rel_update"):
+            rel_ids, deltas, mirror_set = rel
+            for fid in rel_ids:
+                state["follow_last_sent"].pop(fid, None)
+                cache = state["panel_pos_cache"].get(fid)
+                if not cache:
+                    continue
+                f = find(cfg["fixtures"], fid)
+                flip = {"pan": pan_flip(f, mirror_set), "tilt": f.get("flip_tilt") is True}
+                for attr, d in deltas.items():
+                    if attr in cache and d:
+                        spec = cfg["attrs"][attr]
+                        signed = -d if flip[attr] else d
+                        cache[attr] = round(max(spec["min"], min(spec["max"], cache[attr] + signed)), 2)
+        elif a in ("move", "preset_go", "restore_pos", "zoom", "focus"):
+            for fid, v in values.items():
+                cache = state["panel_pos_cache"].setdefault(fid, {})
+                for attr in ("pan", "tilt"):
+                    if attr in v:
+                        cache[attr] = pct_to_deg(attr, v[attr], cfg)
+                for attr in ("zoom", "focus"):
+                    if attr in v:
+                        cache[attr] = round(float(v[attr]), 1)
+                state["follow_last_sent"].pop(fid, None)
 
-    def lines_for(a, action, s, ids, transition_owners=()):
+    def lines_for(a, action, s, ids, transition_owners=(), result_meta=None):
         """MA2 lines for the action and the head values they set: {id: {attr: 0-100}}.
 
         Every value line sits behind an explicit `Fixture` line built from ids: the console's own selection is never relied on.
         """
+        if result_meta is None:
+            result_meta = {}
         if a == "move":
             if sent_evidence.clock() >= s.get("base_expires", float("inf")):
                 s["base"] = None
@@ -954,6 +1014,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 if "pan" in shown and "tilt" in shown:
                     values[fid] = {attr: min(100, max(0, shown[attr] + (-d if flip[attr] else d) * 100 /
                                                       (cfg["attrs"][attr]["max"] - cfg["attrs"][attr]["min"]))) for attr, d in deltas.items()}
+            result_meta["rel_update"] = (list(ids), dict(deltas), set(mirror))
             s["base"] = None
             return rel_lines(ids, deltas, cfg, mirror), values
         if a == "aim":
@@ -962,6 +1023,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             lines = build(action, cfg)
             values = {fid: {attr: (action[attr] - cfg["attrs"][attr]["min"]) * 100 /
                            (cfg["attrs"][attr]["max"] - cfg["attrs"][attr]["min"]) for attr in ("pan", "tilt") if attr in action} for fid in ids}
+            result_meta["exact_pos"] = {fid: {attr: round(float(action[attr]), 2) for attr in ("pan", "tilt") if attr in action} for fid in ids}
             s["base"] = None
             return [select_line(ids)] + lines, values
         if a == "color":
@@ -1016,6 +1078,103 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 raise ActionError("в пульте нет приборов пресета")
             check_ids(values)  # the whole preset or nothing: no silent subset
             return head_lines(values, cfg), values
+        if a == "focus_marker_go":
+            marker = find(cfg.get("focus_markers", []), action.get("id"))
+            include_beam = action.get("include_beam", True)
+            if type(include_beam) is not bool:
+                raise ActionError("include_beam: true или false")
+            cals = marker.get("calibrations") or {}
+            live_by_id = {f["id"]: f for f in cfg["fixtures"] if not f.get("missing")}
+            req_ids = action.get("ids")
+            uncalibrated = []
+            if req_ids is None:
+                target_ids = [f["id"] for f in cfg["fixtures"] if not f.get("missing") and can_move(f, cfg) and str(f["id"]) in cals]
+                if not target_ids:
+                    raise ActionError(f"на точку «{marker['label']}» ещё не откалибрована ни одна голова")
+            else:
+                known = {f["id"] for f in cfg["fixtures"]}
+                if not isinstance(req_ids, list) or not req_ids or any(type(i) is not int or i not in known for i in req_ids):
+                    raise ActionError("неизвестные приборы")
+                selected_heads = [fid for fid in dict.fromkeys(req_ids) if fid in live_by_id and can_move(live_by_id[fid], cfg)]
+                target_ids = [fid for fid in selected_heads if str(fid) in cals]
+                uncalibrated = [fid for fid in selected_heads if str(fid) not in cals]
+                if not target_ids:
+                    if uncalibrated:
+                        nums = ", ".join(f"#{fid}" for fid in uncalibrated)
+                        raise ActionError(f"выбранные головы не откалиброваны на точку «{marker['label']}»: {nums}")
+                    raise ActionError("среди выбранных приборов нет подвижных голов")
+            check_ids(target_ids)
+            lines, values, exact_pos = [], {}, {}
+            for fid in target_ids:
+                cal = validate_calibration(cals[str(fid)], cfg)
+                f = live_by_id[fid]
+                lines.append(select_line([fid]))
+                lines.append(cfg["attrs"]["pan"]["cmd"].format(v=f"{cal['pan']:g}"))
+                lines.append(cfg["attrs"]["tilt"]["cmd"].format(v=f"{cal['tilt']:g}"))
+                val = {"pan": round(deg_to_pct("pan", cal["pan"], cfg), 2), "tilt": round(deg_to_pct("tilt", cal["tilt"], cfg), 2)}
+                ex = {"pan": cal["pan"], "tilt": cal["tilt"]}
+                if include_beam:
+                    for battr in ("zoom", "focus"):
+                        if battr in cal and _fixture_supports_beam(f, battr):
+                            lines.append(cfg["attrs"][battr]["cmd"].format(v=scale(battr, cal[battr], cfg)))
+                            val[battr] = float(cal[battr])
+                            ex[battr] = float(cal[battr])
+                values[fid] = val
+                exact_pos[fid] = ex
+            result_meta["moved"] = target_ids
+            result_meta["uncalibrated"] = uncalibrated
+            result_meta["exact_pos"] = exact_pos
+            s["base"] = None
+            return lines, values
+        if a == "focus_follow":
+            x, y = action.get("x"), action.get("y")
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in (x, y)):
+                raise ActionError("focus_follow: координаты x, y должны быть 0…1")
+            include_beam = action.get("include_beam", True)
+            if type(include_beam) is not bool:
+                raise ActionError("include_beam: true или false")
+            check_ids(ids)
+            live_by_id = {f["id"]: f for f in cfg["fixtures"] if not f.get("missing")}
+            markers = cfg.get("focus_markers", [])
+            lines, values, exact_pos = [], {}, {}
+            any_ready = False
+            for fid in ids:
+                f = live_by_id.get(fid)
+                if not f or not can_move(f, cfg):
+                    continue
+                pts = calibration_points_for_fixture(markers, fid)
+                target = interpolate_head(pts, float(x), float(y), include_beam=include_beam)
+                if target is None:
+                    continue
+                any_ready = True
+                prev = state["follow_last_sent"].get(fid, {})
+                head_cmds = []
+                sent_val = {}
+                sent_ex = {}
+                for attr in ("pan", "tilt"):
+                    deg = target[attr]
+                    if attr not in prev or abs(deg - prev[attr]) >= 0.05:
+                        head_cmds.append(cfg["attrs"][attr]["cmd"].format(v=f"{deg:g}"))
+                        sent_val[attr] = round(deg_to_pct(attr, deg, cfg), 2)
+                        sent_ex[attr] = deg
+                if include_beam:
+                    for battr in ("zoom", "focus"):
+                        if battr in target and _fixture_supports_beam(f, battr):
+                            bv = target[battr]
+                            if battr not in prev or abs(bv - prev[battr]) >= 0.5:
+                                head_cmds.append(cfg["attrs"][battr]["cmd"].format(v=scale(battr, bv, cfg)))
+                                sent_val[battr] = float(bv)
+                                sent_ex[battr] = float(bv)
+                if head_cmds:
+                    lines.append(select_line([fid]))
+                    lines.extend(head_cmds)
+                    values[fid] = sent_val
+                    exact_pos[fid] = sent_ex
+            if not any_ready:
+                raise ActionError("для ведения цели откалибруйте голову минимум на 3 неколлинеарные точки")
+            result_meta["exact_pos"] = exact_pos
+            s["base"] = None
+            return lines, values
         if a in SCENE_PLAYBACK:
             scene = find(cfg["scenes"], action.get("id"))
             check_scene(scene["exec"])
@@ -1079,10 +1238,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         check_scene_identity_confirmed(scene)
         return scene
 
-    async def execute(a, action, s, ids, log_history=True, scene_ticket=None, expected_context=None, inverse=None, stages=None, inverse_times=None, expected_basis=None, ticket=None, expected_blackout_epoch=None, skipped_off=None):
+    async def execute(a, action, s, ids, log_history=True, scene_ticket=None, expected_context=None, inverse=None, stages=None, inverse_times=None, expected_basis=None, ticket=None, expected_blackout_epoch=None, skipped_off=None, result_meta=None):
         """Send the action's lines; None on success, else the error text."""
         if skipped_off is None:
             skipped_off = {}
+        if result_meta is None:
+            result_meta = {}
         async with action_lock:
             scene = None
             if a in SCENE_PLAYBACK:
@@ -1132,7 +1293,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             transition_owners[ex] = identity
             try:
                 if a != 'blackout':
-                    lines, values = lines_for(a, action, s, ids, transition_owners)
+                    lines, values = lines_for(a, action, s, ids, transition_owners, result_meta)
             except ActionError as e:
                 return str(e)
             if a in PLAN_WRITES:
@@ -1278,6 +1439,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     # Even if the subsequent Go fails, this programmer is no longer
                     # a usable basis. Output readback is independent of ClearAll.
                     state["shown"], state["sent"], state["tracked"] = {}, {}, False
+                    state["panel_pos_cache"].clear()
+                    state["follow_last_sent"].clear()
                     sent_evidence.invalidate([k for k in sent_evidence.records if k.startswith("sent:")])
                     for session in sessions.values():
                         session["base"] = None
@@ -1294,7 +1457,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             state["shown"].get(fid, {}).pop(attr, None)
                             state["sent"].get(fid, set()).discard(attr)
                             sent_evidence.invalidate([f"sent:{fid}:{attr}"])
-            remember(a, action, ids, values, s)
+            remember(a, action, ids, values, s, result_meta)
+            if a == "focus_follow":
+                state["last_follow_at"] = time.monotonic()
             if a in ("scene_go", "scene_off", "blackout"):
                 poll_wake.set()
                 fade = float(action.get("fade") or 0)
@@ -1303,7 +1468,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     if a == "scene_off":
                         loop.call_later(fade + 0.15, poll_wake.set)
                     loop.call_later(fade + 0.15, dmx_wake.set)
-            if a in ("dim", "color", "aim", "jog", "zoom", "focus", "strobe", "scene_go", "scene_off", "blackout", "master"):
+            if a in ("dim", "color", "aim", "jog", "zoom", "focus", "strobe", "focus_marker_go", "scene_go", "scene_off", "blackout", "master"):
                 state["last_light_at"] = time.monotonic()
                 dmx_wake.set()
             if before is not None:
@@ -1403,26 +1568,44 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
 
     def layout_save(action):
         pos = parse_positions(action, cfg)
-        # Local visual properties share the same atomic write as coordinates.
+        truss_ids = {tr["id"] for tr in cfg.get("trusses", [])}
+        by_id = {f["id"]: f for f in cfg["fixtures"]}
+        # Local visual properties and truss bindings share the same atomic write as coordinates.
         visuals = {}
         for item in action["pos"]:
-            flags = {k: item[k] for k in ("rot", "icon") if k in item}
-            for k, v in flags.items():
-                if v is not None and ((type(v) not in (int, float) or not -360 <= v <= 360) if k == "rot" else
-                                      v not in ("par", "bar", "head", "fresnel", "profile", "washer", "generic")):
+            flags = {k: item[k] for k in ("rot", "icon", "z", "truss_id", "truss_t") if k in item}
+            for k, v in list(flags.items()):
+                if k == "z":
+                    flags[k] = validate_height_z(v)
+                elif k == "truss_id":
+                    if v is None:
+                        flags["truss_id"] = None
+                        flags["truss_t"] = None
+                    elif not isinstance(v, str) or v not in truss_ids:
+                        raise ActionError("layout_save: неизвестная ферма")
+                elif k == "truss_t":
+                    flags[k] = validate_truss_t(v)
+                elif v is not None and ((type(v) not in (int, float) or not -360 <= v <= 360) if k == "rot" else
+                                        v not in ("par", "bar", "head", "fresnel", "profile", "washer", "generic")):
                     raise ActionError("layout_save: неверный визуальный угол или иконка")
+            if flags.get("truss_id") is not None:
+                if "truss_t" not in flags:
+                    existing_t = by_id.get(item["id"], {}).get("truss_t")
+                    flags["truss_t"] = existing_t if existing_t is not None else 0.5
+                elif flags["truss_t"] is None:
+                    raise ActionError("layout_save: для привязки к ферме нужен truss_t 0–1")
             visuals[item["id"]] = flags
         fixtures = [f if f["id"] not in pos else
-                    {k: v for k, v in f.items() if k not in ("x", "y")} if pos[f["id"]] is None else
+                    {k: v for k, v in f.items() if k not in ("x", "y", "truss_id", "truss_t")} if pos[f["id"]] is None else
                     {**f, "x": pos[f["id"]][0], "y": pos[f["id"]][1]}
                     for f in cfg["fixtures"]]
         fixtures = [{k: v for k, v in {**f, **visuals.get(f["id"], {})}.items()
-                     if k not in ("rot", "icon") or v is not None} for f in fixtures]
+                     if k not in ("rot", "icon", "z", "truss_id", "truss_t") or v is not None} for f in fixtures]
         save_working_plan({**cfg, "attrs": original_attrs, "fixtures": fixtures})
         cfg["fixtures"] = fixtures
 
     def new_id(items, prefix):
-        nums = [int(i["id"][1:]) for i in items if re.fullmatch(prefix + r"\d+", str(i["id"]))]
+        nums = [int(str(i["id"])[len(prefix):]) for i in items if re.fullmatch(re.escape(prefix) + r"\d+", str(i["id"]))]
         return f"{prefix}{max(nums, default=0) + 1}"
 
     def mover(action):
@@ -1564,6 +1747,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     pass
                 poll_wake.clear()
                 if state["loading"] or not link.ready or action_lock.locked():
+                    continue
+                if state.get("last_follow_at") is not None and time.monotonic() - state["last_follow_at"] < 0.8:
                     continue
                 async with action_lock:
                     gen = link._gen
@@ -1730,10 +1915,39 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 "ttl_seconds": 6, "capacity_exceeded": cycle is not None and cycle >= 6,
                 "rendering": "not_observed"}
 
+    async def read_head_dmx_once(fixture):
+        """One-shot fresh getdmx for a single head's pos_channels (caller holds action_lock)."""
+        if not link.ready or safety["allow_fixture_read"] is not True or state["loading"]:
+            return None
+        span = head_dmx_span(fixture, cfg.get("dmx_map", {}))
+        if span is None:
+            return None
+        epoch, gen = state["plan_epoch"], link._gen
+        nonce = uuid.uuid4().hex[:16]
+        lines = dmx_lua(*span, nonce=nonce)
+        export_extra.update(lines)
+        try:
+            for line in lines:
+                ok, text = await link.send(line, quiet=True, gen=gen)
+                if not ok or is_error_reply(text):
+                    return None
+            if not mock:
+                await asyncio.sleep(0.15)
+            if epoch != state["plan_epoch"] or gen != link._gen or not link.ready:
+                return None
+            ok, listvar = await link.send("ListVar", quiet=True, gen=gen)
+            if not ok or epoch != state["plan_epoch"] or gen != link._gen:
+                return None
+            return parse_dmx(listvar, span=span, nonce=nonce)
+        finally:
+            export_extra.difference_update(lines)
+
     async def read_dmx():
         """One read; refusals back off and stop sending after READ_ATTEMPTS until a context reset."""
         if expire_dmx():
             await broadcast(shown_msg())
+        if state.get("last_follow_at") is not None and time.monotonic() - state["last_follow_at"] < 0.8:
+            return 0.4
         if safety["allow_fixture_read"] is not True or state["loading"] or not link.ready or action_lock.locked():
             return dmx_seconds
         epoch, gen = state["plan_epoch"], link._gen
@@ -2188,7 +2402,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return
         if reply is None or not isinstance(action, dict):
             return
-        what = {k: v for k, v in action.items() if k in ("id", "ids", "label", "on", "n", "name", "confirm", "hall", "service", "moves", "rot", "same_type", "fade", "swap", "type", "groups", "colors", "positions", "scenes")}
+        what = {k: v for k, v in action.items() if k in ("id", "ids", "label", "on", "n", "name", "confirm", "hall", "service", "moves", "rot", "same_type", "fade", "swap", "type", "groups", "colors", "positions", "scenes", "marker_id", "fixture_id", "mode", "include_beam")}
         entry = {"t": time.strftime("%H:%M:%S"), "ip": ws.client.host if ws.client else "?", "a": action.get("a"),
                  "what": what, "ok": reply.get("ok", False), "err": reply.get("err")}
         journal.append(entry)
@@ -2275,13 +2489,19 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         presets = [{**p, "pos": {str(moved.get(int(i), int(i))): v for i, v in p["pos"].items()
                                if int(i) not in replaced}} if "pos" in p else dict(p)
                    for p in cfg.get("presets", [])]
+        focus_markers = [
+            {**m, "calibrations": {str(moved.get(int(i), int(i))): v
+                                   for i, v in (m.get("calibrations") or {}).items()
+                                   if str(i).isdigit() and int(i) not in replaced}}
+            for m in cfg.get("focus_markers", [])
+        ]
         scenes = [{**sc, "fixtures": list(dict.fromkeys(moved.get(i, i) for i in sc["fixtures"] if i not in replaced))}
                   if "fixtures" in sc else dict(sc) for sc in cfg["scenes"]]
         saved_maps = {k: list(v) if isinstance(v, list) else [v] for k, v in cfg.get("dmx_map_saved", {}).items()}
         for kind, spec in cfg.get("dmx_map", {}).items():
             if not spec.get("stale") and spec not in saved_maps.get(kind, []):
                 saved_maps.setdefault(kind, []).append(dict(spec))
-        changes = {"fixtures": fixtures, "groups": groups, "ma2groups": ma2groups, "presets": presets, "scenes": scenes, "dmx_map_saved": saved_maps, "dmx_map": {k: {**v, "stale": True} for k, v in cfg.get("dmx_map", {}).items()}, "fixtures_read": {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "source": source, "count": len(found)}}
+        changes = {"fixtures": fixtures, "groups": groups, "ma2groups": ma2groups, "presets": presets, "focus_markers": focus_markers, "scenes": scenes, "dmx_map_saved": saved_maps, "dmx_map": {k: {**v, "stale": True} for k, v in cfg.get("dmx_map", {}).items()}, "fixtures_read": {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "source": source, "count": len(found)}}
         # An unbound plan takes the console's show name, so a later show switch saves it instead of dropping it.
         if not cfg.get("show") and state["show"]["name"]:
             changes["show"] = state["show"]["name"]
@@ -2290,6 +2510,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         # Fixture numbers may now name different objects. Old extracted intents,
         # offers and Undo snapshots cannot cross a committed Patch import.
         state["plan_epoch"] += 1
+        state["panel_pos_cache"].clear()
+        state["follow_last_sent"].clear()
         invalidate_scene_offers()
         invalidate_profiles()
         invalidate_evidence()
@@ -2329,6 +2551,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         adopted_archive = archive
         original_attrs = loaded.get("attrs", {})
         state["plan_epoch"] += 1
+        state["panel_pos_cache"].clear()
+        state["follow_last_sent"].clear()
         invalidate_scene_offers()
         cfg.clear()
         cfg.update(runtime)
@@ -2368,7 +2592,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 raise ActionError("неверный файл плана шоу", code="plan_io")
         else:
             loaded = {**active_plan_data(), "fixtures": [], "groups": [], "ma2groups": [], "ma2presets": {"colors": [], "positions": []},
-                      "scenes": [], "presets": [], "pages": [], "show": name}
+                      "scenes": [], "presets": [], "focus_markers": [], "trusses": [], "pages": [], "show": name}
         loaded, runtime = prepare_show_plan(loaded)
         save_working_plan(loaded)
         state.pop("plan_selection", None)
@@ -2527,11 +2751,44 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if not isinstance(ids, list) or any(type(i) is not int for i in ids):
             raise ActionError("ids: список номеров приборов")
         theirs = {f["id"]: f for f in other.get("fixtures", []) if isinstance(f, dict) and type(f.get("id")) is int}
-        keys = ("x", "y", "label", "moves", "moves_auto", "service", "rot", "beam", "flip_pan", "flip_tilt", "color")
+        trusses = list(cfg.get("trusses", []))
+        existing_truss_by_label = {t.get("label"): t["id"] for t in trusses}
+        existing_truss_ids = {t["id"] for t in trusses}
+        truss_id_map = {}
+        for tr in other.get("trusses", []):
+            if not isinstance(tr, dict):
+                continue
+            src_id = tr.get("id")
+            if tr.get("label") in existing_truss_by_label:
+                if isinstance(src_id, str):
+                    truss_id_map[src_id] = existing_truss_by_label[tr.get("label")]
+                continue
+            try:
+                fields = validate_truss_payload(tr)
+            except ActionError:
+                continue
+            tid = src_id if isinstance(src_id, str) and src_id.strip() and src_id not in existing_truss_ids else new_id(trusses, "t")
+            trusses.append({"id": tid, **fields})
+            existing_truss_by_label[fields["label"]] = tid
+            existing_truss_ids.add(tid)
+            if isinstance(src_id, str):
+                truss_id_map[src_id] = tid
+        keys = ("x", "y", "z", "label", "moves", "moves_auto", "service", "rot", "beam", "flip_pan", "flip_tilt", "color")
         fixtures, copied = [], 0
         for f in cfg["fixtures"]:
             if f["id"] in theirs and (not ids or f["id"] in ids):
-                f = {**{k: v for k, v in f.items() if k not in keys}, **{k: v for k, v in theirs[f["id"]].items() if k in keys}}
+                src_f = theirs[f["id"]]
+                f = {**{k: v for k, v in f.items() if k not in (*keys, "truss_id", "truss_t")},
+                     **{k: v for k, v in src_f.items() if k in keys}}
+                src_tid = src_f.get("truss_id")
+                mapped_tid = truss_id_map.get(src_tid, src_tid if src_tid in existing_truss_ids else None)
+                if mapped_tid is not None and src_f.get("truss_t") is not None:
+                    try:
+                        f["truss_id"] = mapped_tid
+                        f["truss_t"] = validate_truss_t(src_f["truss_t"])
+                    except ActionError:
+                        f.pop("truss_id", None)
+                        f.pop("truss_t", None)
                 copied += 1
             fixtures.append(f)
         here = {f["id"] for f in fixtures}
@@ -2540,8 +2797,25 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             members = [i for i in g.get("fixtures", []) if i in here and (not ids or i in ids)]
             if "n" not in g and members and g.get("label") not in {x.get("label") for x in groups}:
                 groups.append({"id": new_id(groups, "g"), "label": g.get("label", "группа"), "fixtures": members})
+        focus_markers = list(cfg.get("focus_markers", []))
+        existing_labels = {m.get("label") for m in focus_markers}
+        for m in other.get("focus_markers", []):
+            if not isinstance(m, dict) or m.get("label") in existing_labels:
+                continue
+            cals = {str(int(k)): dict(v) for k, v in (m.get("calibrations") or {}).items()
+                    if str(k).isdigit() and int(k) in here and (not ids or int(k) in ids) and isinstance(v, dict)}
+            focus_markers.append({
+                "id": new_id(focus_markers, "fm"),
+                "label": m.get("label", "Точка"),
+                "icon": m.get("icon", "target"),
+                "color": m.get("color", "#f59e0b"),
+                "x": m.get("x", 0.5),
+                "y": m.get("y", 0.5),
+                "calibrations": cals,
+            })
+            existing_labels.add(m.get("label"))
         skipped = [i for i in (ids or theirs) if i not in here]
-        return {"fixtures": fixtures, "groups": groups}, copied, len(groups) - len(cfg["groups"]), skipped
+        return {"fixtures": fixtures, "groups": groups, "focus_markers": focus_markers, "trusses": trusses}, copied, len(groups) - len(cfg["groups"]), skipped
 
     async def fetch_fixtures(validate=lambda: None, applied=lambda: None):
         if not link.ready:  # before the show check: a dropped link also forgets the show name, which would hide the real cause
@@ -3234,6 +3508,28 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     if s["base"] is None:
                         raise ActionError("нет move_start")
                     ids = list(s["base"])
+                elif a == "focus_follow":
+                    x, y = action.get("x"), action.get("y")
+                    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in (x, y)):
+                        raise ActionError("focus_follow: координаты x, y должны быть 0…1")
+                    if type(action.get("include_beam", True)) is not bool:
+                        raise ActionError("include_beam: true или false")
+                    req_ids = action.get("ids")
+                    if req_ids is not None:
+                        known = {f["id"] for f in cfg["fixtures"]}
+                        if not isinstance(req_ids, list) or not req_ids or any(type(i) is not int or i not in known for i in req_ids):
+                            raise ActionError("неизвестные приборы")
+                        ids = movers(list(dict.fromkeys(req_ids)), cfg)
+                    else:
+                        ids = movers(selected(s), cfg)
+                    if not ids:
+                        raise ActionError("нет подвижных голов для ведения цели")
+                    check_ids(ids)
+                    markers = cfg.get("focus_markers", [])
+                    ready_ids = [fid for fid in ids if has_non_collinear(calibration_points_for_fixture(markers, fid))]
+                    if not ready_ids:
+                        raise ActionError("для ведения цели откалибруйте голову минимум на 3 неколлинеарные точки")
+                    ids = ready_ids
                 elif a in ("zoom", "focus", "jog"):
                     ids = heads(s, selected(s))
                 else:
@@ -3305,6 +3601,32 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if a == "clear":
                 s["selection"], s["base"] = [], None
                 return {"ok": True, "a": a}
+            if a == "programmer_clear":
+                hl_changed = False
+                async with action_lock:
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    if not link.ready:
+                        raise ActionError(f"{NO_LINK}: проверьте вход на странице диагностики", code=link.connection_phase)
+                    if highlight["state"] != "idle":
+                        highlight_stuck("сброс ручного управления (ClearAll); прежнее снятие подсветки запрещено")
+                        hl_changed = True
+                    ok, reply = await link.send("ClearAll", gen=link._gen)
+                    if not ok:
+                        raise ActionError(reply.strip() or "ошибка пульта")
+                    state["shown"].clear()
+                    state["sent"].clear()
+                    state["panel_pos_cache"].clear()
+                    state["follow_last_sent"].clear()
+                    sent_evidence.invalidate()
+                    state["values_revision"] += 1
+                    s["selection"], s["base"] = [], None
+                    dmx_wake.set()
+                    poll_wake.set()
+                await broadcast(shown_msg())
+                if hl_changed:
+                    await broadcast(status_msg())
+                return {"ok": True, "a": a}
             if a == "move_start":
                 async with action_lock:  # waits for a move the throttle is sending right now
                     ids = heads(s, selected(s))
@@ -3323,11 +3645,156 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     cfg.update(changes)
                 await broadcast(config_msg())
                 return {"ok": True, "a": a}
+            if a == "focus_marker_predict":
+                x, y = action.get("x"), action.get("y")
+                if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in (x, y)):
+                    raise ActionError("координаты x, y должны быть числами 0…1")
+                fid = action.get("fixture_id")
+                if type(fid) is not int:
+                    raise ActionError("нужен целочисленный fixture_id")
+                fixture = find(cfg["fixtures"], fid)
+                if not can_move(fixture, cfg):
+                    raise ActionError("прибор не является подвижной головой")
+                include_beam = action.get("include_beam", True)
+                if type(include_beam) is not bool:
+                    raise ActionError("include_beam: true или false")
+                exclude_id = action.get("exclude_marker_id")
+                if exclude_id is not None and not isinstance(exclude_id, str):
+                    raise ActionError("exclude_marker_id должен быть строкой")
+                pts = calibration_points_for_fixture(cfg.get("focus_markers", []), fid, exclude_marker_id=exclude_id)
+                pred = interpolate_head(pts, float(x), float(y), include_beam=include_beam)
+                if pred is None:
+                    raise ActionError("нужно минимум 3 неколлинеарные откалиброванные точки для расчёта позиции")
+                return {"ok": True, "a": a, "fixture_id": fid, "prediction": pred}
+            if a in ("focus_marker_save", "focus_marker_delete"):
+                async with action_lock:
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    markers = list(cfg.get("focus_markers", []))
+                    if a == "focus_marker_save":
+                        old = find(markers, action["id"]) if action.get("id") is not None else None
+                        fields = validate_marker_payload(action, existing=old)
+                        entry = {"id": old["id"] if old is not None else new_id(markers, "fm"), **fields}
+                        updated = [entry if m is old else m for m in markers] + ([] if old is not None else [entry])
+                    else:
+                        target_m = find(markers, action.get("id"))
+                        entry = None
+                        updated = [m for m in markers if m is not target_m]
+                    save_working_plan({**cfg, "attrs": original_attrs, "focus_markers": updated})
+                    cfg["focus_markers"] = updated
+                await broadcast(config_msg())
+                return {"ok": True, "a": a, **({"marker": entry} if entry is not None else {})}
+            if a == "focus_marker_calibrate":
+                async with action_lock:
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    markers = list(cfg.get("focus_markers", []))
+                    marker = find(markers, action.get("marker_id"))
+                    fid = action.get("fixture_id")
+                    if type(fid) is not int:
+                        raise ActionError("нужен целочисленный fixture_id")
+                    cal_mode = action.get("mode")
+                    if cal_mode not in ("capture", "manual", "clear"):
+                        raise ActionError("mode: нужен capture, manual или clear")
+                    include_beam = action.get("include_beam", True)
+                    if type(include_beam) is not bool:
+                        raise ActionError("include_beam: true или false")
+                    fixture = next((f for f in cfg["fixtures"] if f["id"] == fid), None)
+                    if cal_mode != "clear" and (fixture is None or not can_move(fixture, cfg)):
+                        raise ActionError("прибор не является подвижной головой")
+                    cals = dict(marker.get("calibrations") or {})
+                    saved_cal = None
+                    if cal_mode == "clear":
+                        cals.pop(str(fid), None)
+                    elif cal_mode == "manual":
+                        raw = {"pan": action.get("pan"), "tilt": action.get("tilt"), "source": "manual"}
+                        if include_beam:
+                            for battr in ("zoom", "focus"):
+                                if battr in action and action[battr] is not None:
+                                    raw[battr] = action[battr]
+                        saved_cal = validate_calibration(raw, cfg)
+                        cals[str(fid)] = saved_cal
+                    else:  # capture
+                        cal = None
+                        if link.ready and safety["allow_fixture_read"] is True:
+                            dmx = await read_head_dmx_once(fixture)
+                            if dmx:
+                                cal = dmx_to_head_pos(fixture, dmx, cfg.get("dmx_map", {}), cfg, include_beam=include_beam)
+                                if cal is not None:
+                                    state["panel_pos_cache"].setdefault(fid, {}).update(
+                                        {k: v for k, v in cal.items() if k in ("pan", "tilt", "zoom", "focus")}
+                                    )
+                        if cal is None:
+                            cached = state["panel_pos_cache"].get(fid)
+                            if cached and "pan" in cached and "tilt" in cached:
+                                raw = {"pan": cached["pan"], "tilt": cached["tilt"], "source": "panel"}
+                                if include_beam:
+                                    for battr in ("zoom", "focus"):
+                                        if battr in cached and _fixture_supports_beam(fixture, battr):
+                                            raw[battr] = cached[battr]
+                                cal = validate_calibration(raw, cfg)
+                        if cal is None:
+                            raise ActionError("позиция головы неизвестна: наведите её джойстиком или задайте Pan/Tilt ползунками в калибраторе")
+                        saved_cal = cal
+                        cals[str(fid)] = saved_cal
+                    updated_marker = {**marker, "calibrations": cals}
+                    updated_markers = [updated_marker if m is marker else m for m in markers]
+                    save_working_plan({**cfg, "attrs": original_attrs, "focus_markers": updated_markers})
+                    cfg["focus_markers"] = updated_markers
+                await broadcast(config_msg())
+                return {"ok": True, "a": a, "marker": updated_marker, "calibration": saved_cal}
+            if a in ("truss_save", "truss_delete"):
+                async with action_lock:
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    trusses = list(cfg.get("trusses", []))
+                    fixtures = list(cfg["fixtures"])
+                    if a == "truss_save":
+                        old = find(trusses, action["id"]) if action.get("id") is not None else None
+                        fields = validate_truss_payload(action, existing=old)
+                        entry = {"id": old["id"] if old is not None else new_id(trusses, "t"), **fields}
+                        updated = [entry if t is old else t for t in trusses] + ([] if old is not None else [entry])
+                        if old is not None:
+                            # Atomically move all fixtures bound to this truss along its new segment (and height z).
+                            x1, y1, x2, y2 = entry["x1"], entry["y1"], entry["x2"], entry["y2"]
+                            has_z = "z" in entry
+                            updated_fixtures = []
+                            for f in fixtures:
+                                if f.get("truss_id") == entry["id"]:
+                                    t_val = float(f.get("truss_t", 0.5))
+                                    nf = {
+                                        **f,
+                                        "x": round(x1 + (x2 - x1) * t_val, 5),
+                                        "y": round(y1 + (y2 - y1) * t_val, 5),
+                                    }
+                                    if has_z:
+                                        nf["z"] = entry["z"]
+                                    updated_fixtures.append(nf)
+                                else:
+                                    updated_fixtures.append(f)
+                            fixtures = updated_fixtures
+                    else:
+                        target_t = find(trusses, action.get("id"))
+                        entry = None
+                        updated = [t for t in trusses if t is not target_t]
+                        # Detach fixtures from deleted truss while keeping their current x, y, z.
+                        fixtures = [
+                            {k: v for k, v in f.items() if k not in ("truss_id", "truss_t")}
+                            if f.get("truss_id") == target_t["id"]
+                            else f
+                            for f in fixtures
+                        ]
+                    save_working_plan({**cfg, "attrs": original_attrs, "trusses": updated, "fixtures": fixtures})
+                    cfg["trusses"] = updated
+                    cfg["fixtures"] = fixtures
+                await broadcast(config_msg())
+                return {"ok": True, "a": a, **({"truss": entry} if entry is not None else {})}
             if a in ("scene_create", "page_save"):
                 label = parse_label(action)
                 if '"' in label:
                     raise ActionError("в имени нельзя кавычки")
                 page = page_number(action, "page" if a == "scene_create" else "n")
+                cleared_programmer = False
                 async with action_lock:
                     if not ticket_valid(intent_ticket):
                         raise ActionError("контекст действия изменился; запись отменена")
@@ -3338,23 +3805,36 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     scenes, pages = cfg["scenes"], normalize_pages(cfg.get("pages"))
                     if a == "scene_create":
                         ex = canonical_exec(str(action.get("exec")))
+                        replacing = action.get("replace") is True
+                        scope = action.get("scope", "selected" if replacing else "all")
+                        if scope not in ("all", "selected"):
+                            raise ActionError('scope: нужен "all" или "selected"')
+                        clear_after = action.get("clear_after", False if replacing else True)
+                        if type(clear_after) is not bool:
+                            raise ActionError("clear_after: нужно true или false")
                         old = None
                         if "token" in action:
                             offer = s.pop("scene_offer", None)
                             if (not offer or action.get("token") != offer["token"] or ex != offer["exec"]
                                     or offer_context() != offer["context"] or time.monotonic() >= offer["expires"]):
                                 raise ActionError("предложение места устарело; выполните поиск заново")
-                            if action.get("replace") is True:
+                            if replacing:
                                 raise ActionError("предложение места не предназначено для перезаписи")
                         if not re.fullmatch(r"\d+\.\d+", ex):
                             raise ActionError("executor: нужен номер в формате 1.101")
-                        ids = selected(s)
-                        if any(find(cfg['fixtures'], fid).get('missing') for fid in ids):
-                            raise ActionError('выбранного прибора нет в текущем шоу')
+                        if scope == "all":
+                            ids = [f["id"] for f in cfg["fixtures"]
+                                   if not f.get("missing") and not f.get("service")
+                                   and (mode == "full" or f["id"] in allowed_fixtures)]
+                            if not ids:
+                                raise ActionError("в плане нет доступных приборов для записи сцены")
+                        else:
+                            ids = selected(s)
+                            if any(find(cfg['fixtures'], fid).get('missing') for fid in ids):
+                                raise ActionError('выбранного прибора нет в текущем шоу')
                         if highlight['state'] != 'idle':
                             raise ActionError('сначала снимите подсветку приборов; сцена не записана')
                         old = next((sc for sc in scenes if str(sc["exec"]) == ex), None)
-                        replacing = action.get("replace") is True
                         if replacing and not old:
                             raise ActionError(f"сцены {ex} нет в панели")
                         if str(action.get("confirm")) != ex:
@@ -3494,7 +3974,24 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             save_config(generation_file, {**recovery, "phase": "verified",
                                                           "generation": entry["cue_generation"],
                                                           "covered_archives": sorted(identity_state.covered_archives)})
+                        if clear_after and (mode == "full" or ex in allowed_scenes):
+                            ok_go, _ = await link.send(f"Goto Cue 1 Executor {ex} Fade 0", gen=gen)
+                            if ok_go:
+                                ok_clr, _ = await link.send("ClearAll", gen=gen)
+                                if ok_clr:
+                                    state["shown"].clear()
+                                    state["sent"].clear()
+                                    state["panel_pos_cache"].clear()
+                                    state["follow_last_sent"].clear()
+                                    sent_evidence.invalidate()
+                                    state["values_revision"] += 1
+                                    s["selection"], s["base"] = [], None
+                                    cleared_programmer = True
+                                    poll_wake.set()
+                                    dmx_wake.set()
                 await broadcast(config_msg())
+                if cleared_programmer:
+                    await broadcast(shown_msg())
                 return {"ok": False, "a": a, "err": label_error} if label_error else {"ok": True, "a": a}
             if a == "scenes_import":
                 async with action_lock:
@@ -3557,15 +4054,24 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         else:
                             # service: not dimmed by the highlight; moves: the operator marks a head (the 3.9 export has no attribute names)
                             fid = action.get("id")
-                            flags = {k: action[k] for k in ("service", "moves", "rot", "flip_pan", "flip_tilt", "icon") if k in action}
+                            flags = {k: action[k] for k in ("service", "moves", "rot", "flip_pan", "flip_tilt", "icon", "z") if k in action}
                             same_type = action.get("same_type", False)
-                            if type(fid) is not int or len(flags) != 1 or type(same_type) is not bool or (same_type and "moves" not in flags) or any(
-                                    (v is not None and (type(v) not in (int, float) or not -360 <= v <= 360)) if k == "rot" else v not in ("par", "bar", "head", "fresnel", "profile", "washer", "generic") if k == "icon"
-                                    else type(v) is not bool for k, v in flags.items()):
-                                raise ActionError("fixture_flag: нужен id прибора и service, moves, flip_pan или flip_tilt: bool, rot: число −360…360 или null (авто), или icon: par/bar/head/fresnel/profile/washer/generic (same_type только с moves)")
+                            if type(fid) is not int or len(flags) != 1 or type(same_type) is not bool or (same_type and "moves" not in flags):
+                                raise ActionError("fixture_flag: нужен id прибора и один флаг: service, moves, flip_pan, flip_tilt, rot, z или icon (same_type только с moves)")
+                            for k, v in list(flags.items()):
+                                if k == "z":
+                                    flags[k] = validate_height_z(v)
+                                elif k == "rot":
+                                    if v is not None and (isinstance(v, bool) or type(v) not in (int, float) or not -360 <= v <= 360):
+                                        raise ActionError("fixture_flag: rot должен быть числом −360…360 или null")
+                                elif k == "icon":
+                                    if v not in ("par", "bar", "head", "fresnel", "profile", "washer", "generic"):
+                                        raise ActionError("fixture_flag: неверная иконка прибора")
+                                elif type(v) is not bool:
+                                    raise ActionError("fixture_flag: нужен bool для флага прибора")
                             kind = find(cfg["fixtures"], fid).get("type")
                             hit = lambda f: f["id"] == fid or (same_type and kind and f.get("type") == kind)
-                            changes = {"fixtures": [{k: v for k, v in {**f, **flags}.items() if (k != "moves_auto" or "moves" not in flags) and (k != "rot" or v is not None)} if hit(f) else f
+                            changes = {"fixtures": [{k: v for k, v in {**f, **flags}.items() if (k != "moves_auto" or "moves" not in flags) and (k not in ("rot", "z") or v is not None)} if hit(f) else f
                                                     for f in cfg["fixtures"]]}
                         save_working_plan({**cfg, "attrs": original_attrs, **changes})
                         cfg.update(changes)
@@ -3597,7 +4103,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 await broadcast(config_msg())
                 return {**result, "a": a, "switched": None}
             blackout_denial = blackout_block() if a == "blackout" else None
-            err = await execute(a, action, s, [], ticket=intent_ticket, skipped_off=skipped_off)
+            exec_meta = {}
+            err = await execute(a, action, s, [], ticket=intent_ticket, skipped_off=skipped_off, result_meta=exec_meta)
             if not err and a == "scene_go" and capture and len(captured["execs"]) < 3:  # a running scene's row: the status word is a guess
                 exec_ = find(cfg["scenes"], action["id"])["exec"]
                 if exec_ not in captured["execs"]:
@@ -3621,7 +4128,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if blackout_denial and err == blackout_denial["message"]:
                 return refusal(a, blackout_denial)
             return {"ok": False, "a": a, "err": err, **error_fields, **warnings}
-        return {"ok": True, "a": a, **warnings}
+        extra = {"moved": exec_meta.get("moved", []), "uncalibrated": exec_meta.get("uncalibrated", [])} if a == "focus_marker_go" else {}
+        return {"ok": True, "a": a, **extra, **warnings}
 
     def on_result(entry):
         if op := operation.get():

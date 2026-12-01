@@ -145,6 +145,7 @@ def parse_fixture_type(xml_text: str) -> dict:
     spec, root = {}, ET.fromstring(xml_text)
     has = set()
     axes = set()
+    pos_channels: dict[str, dict] = {}
     extra_color = False
     has_cmy = False
     instances = [e for e in root.iter() if local(e.tag) == "Instance"]
@@ -189,9 +190,36 @@ def parse_fixture_type(xml_text: str) -> dict:
                             spec["shutter_open"] = [[0, 255]]
             else:
                 spec["unsupported"] = True
-        if attr.upper() in ("PAN", "TILT"):
-            axes.add(attr.upper())
-        key = TYPE_ATTRS.get(attr.upper())
+        attr_up = attr.upper()
+        if attr_up in ("PAN", "TILT"):
+            axes.add(attr_up)
+        pos_key = (
+            attr_up.lower() if attr_up in ("PAN", "TILT", "ZOOM", "FOCUS")
+            else "zoom" if attr_up.startswith("ZOOM") and "zoom" not in pos_channels
+            else "focus" if attr_up.startswith("FOCUS") and "focus" not in pos_channels
+            else None
+        )
+        if pos_key and (pos_key not in pos_channels or attr_up == pos_key.upper()):
+            coarse_raw = e.get("coarse") or ""
+            if coarse_raw.isdigit() and 1 <= int(coarse_raw) <= 64:
+                ch_info: dict = {"coarse": int(coarse_raw)}
+                fine_raw = e.get("fine") or ""
+                if fine_raw.isdigit() and 1 <= int(fine_raw) <= 64:
+                    ch_info["fine"] = int(fine_raw)
+                pf, pt = _float_attr(e, "physfrom"), _float_attr(e, "physto")
+                if pf is None or pt is None:
+                    for child in e.iter():
+                        if local(child.tag) != "ChannelFunction":
+                            continue
+                        cpf, cpt = _float_attr(child, "physfrom"), _float_attr(child, "physto")
+                        if cpf is not None and cpt is not None:
+                            pf, pt = cpf, cpt
+                            break
+                if pf is not None and pt is not None and pf != pt:
+                    ch_info["physfrom"] = pf
+                    ch_info["physto"] = pt
+                pos_channels[pos_key] = ch_info
+        key = TYPE_ATTRS.get(attr_up)
         # A wheel, CMY, white/amber emitter, or CT channel alone cannot prove white output from DMX dim.
         # Keep the rest of the profile (dim, footprint, strobe, pos, zoom, focus, and RGB when COLORRGB1..3 exist) usable.
         if attr.upper().startswith("COLOR") and key not in ("r", "g", "b"):
@@ -231,6 +259,8 @@ def parse_fixture_type(xml_text: str) -> dict:
         has.add("pos")
     if not spec.get("unsupported") and (has_cmy or (extra_color and not all(k in spec for k in ("r", "g", "b")))):
         spec["color_unsupported"] = True
+    if pos_channels:
+        spec["pos_channels"] = pos_channels
     spec["has"] = sorted(has)
     return spec
 

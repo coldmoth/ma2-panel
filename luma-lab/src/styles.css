@@ -5258,3 +5258,283 @@ input[type="range"]:disabled {
     padding-inline: 16px;
   }
 }
+
+/* Focus markers, Popover, Followspot & FocusCalibrator */
+.stage-card.stage-follow-active .stage-viewport svg,
+.stage-card.stage-marquee-active .stage-viewport svg {
+  cursor: crosshair;
+}
+.stage-card.stage-orbit-active .stage-viewport svg {
+  cursor: grab;
+}
+.stage-card.stage-orbit-active .stage-viewport svg:active {
+  cursor: grabbing;
+}
+.stage-card.stage-marquee-active {
+  border-color: var(--accent-border);
+  box-shadow: inset 0 0 0 1px rgba(180, 156, 250, 0.28);
+}
+.stage-pill-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.stage-pill-follow.active {
+  border-color: rgba(245, 158, 11, 0.72) !important;
+  background: rgba(245, 158, 11, 0.22) !important;
+  color: #fde68a !important;
+}
+.stage-follow-status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(16, 19, 31, 0.88);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  max-width: calc(100% - 240px);
+}
+.stage-follow-hint {
+  font-size: 11px;
+  color: var(--sub);
+}
+.focus-marker-pop-anchor {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.focus-marker-pop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.focus-marker-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.focus-marker-pop-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+.focus-marker-pop-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.focus-cal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 20px;
+}
+.focus-cal-empty {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 12px 0;
+}
+.focus-cal-grid {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.focus-cal-heads {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 480px;
+  overflow: auto;
+  padding-right: 4px;
+}
+.focus-cal-head-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.focus-cal-head-row:hover {
+  border-color: var(--accent-border);
+  background: var(--elev);
+}
+.focus-cal-head-row.active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.focus-cal-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+}
+.focus-cal-head-title strong {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.focus-cal-head-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-cal-head-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.focus-cal-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.focus-cal-head-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.focus-cal-head-bar strong {
+  display: block;
+  font-size: 14px;
+}
+.focus-cal-head-bar small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.focus-cal-joystick-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.focus-cal-joystick-wrap .joystick {
+  height: 124px;
+}
+.focus-cal-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.focus-cal-saved {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.focus-cal-saved-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.focus-cal-saved-values {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.focus-cal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 680px) {
+  .focus-cal-grid {
+    grid-template-columns: 1fr;
+  }
+  .focus-cal-heads {
+    max-height: 160px;
+  }
+}
+
+/* Step 2: Cluster multiselect, RecordScene scope toggle, Clear manual */
+.clear-manual-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+.record-scene-scope-toggle {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.hall-candidates .detail-fixtures {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cluster-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.02);
+}
+.cluster-row:hover {
+  background: var(--elev);
+  border-color: var(--line-strong);
+}
+.cluster-row.selected {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
+}
+.cluster-row-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.cluster-row-btn span {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+.cluster-row-btn strong {
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cluster-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}

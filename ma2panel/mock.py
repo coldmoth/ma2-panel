@@ -124,6 +124,9 @@ class MockMA2:
         self.sim_active = {}
         self.sim_master = 100
         self.sim_fade = None
+        self.sim_fixtures = copy.deepcopy(config.get('fixtures', []))
+        self.sim_dmx_map = copy.deepcopy(config.get('dmx_map', {}))
+        self.sim_config_attrs = copy.deepcopy(config.get('attrs', {}))
         for index, scene in enumerate(config.get('scenes', [])):
             look = copy.deepcopy(self.simulation)
             for values in look.values():
@@ -156,6 +159,35 @@ class MockMA2:
             for values in output.values():
                 values['dim'] *= self.sim_master / 100
         return output
+
+    def _simulation_dmx(self) -> dict[int, int]:
+        """Convert simulated fixture output into DMX bytes (including 16-bit pan/tilt and 8-bit zoom/focus)."""
+        if self.simulation is None:
+            return {}
+        from .commands import absolute
+        from .focus import head_pos_to_dmx
+        out = self.simulation_output(master=True)
+        dmx_map = getattr(self, "sim_dmx_map", {}) or {}
+        cfg_attrs = {"attrs": getattr(self, "sim_config_attrs", None) or {
+            k: {"min": v["min"], "max": v["max"]} for k, v in getattr(self, "sim_attrs", {}).items()
+        }}
+        dmx: dict[int, int] = {}
+        for f in getattr(self, "sim_fixtures", []):
+            start_addr = absolute(f.get("address"))
+            spec = dmx_map.get(f.get("type") or "")
+            vals = out.get(f["id"])
+            if not start_addr or not spec or not vals:
+                continue
+            if spec.get("dim"):
+                dmx[start_addr + spec["dim"] - 1] = int(round(max(0.0, min(100.0, vals.get("dim", 0))) * 2.55))
+            rgb = vals.get("rgb") or [100, 100, 100]
+            for idx, ch in enumerate(("r", "g", "b")):
+                if spec.get(ch):
+                    dmx[start_addr + spec[ch] - 1] = int(round(max(0.0, min(100.0, rgb[idx])) * 2.55))
+            if spec.get("shutter") and spec.get("shutter_open"):
+                dmx[start_addr + spec["shutter"] - 1] = spec["shutter_open"][0][0]
+            dmx.update(head_pos_to_dmx(f, vals, dmx_map, cfg_attrs))
+        return dmx
 
     def _simulate(self, text):
         fade = re.search(r' Fade ([\d.]+)', text)
@@ -337,7 +369,8 @@ class MockMA2:
         if m := re.match(r"Lua \"local a,n,v=(\d+),(\d+),", text):  # DMX read-back: answers by feedback like the real line would
             a, n = int(m[1]), int(m[2])
             tag = re.search(r"'T([0-9a-f]*) '", text)[1]
-            self.vars[f"PANELDMX{a}"] = f"T{tag} {a} " + ",".join(str(self.dmx.get(i, 0)) for i in range(a, a + n))  # by SetVar, as the line asks
+            dmx_source = self.dmx if self.dmx else (self._simulation_dmx() if self.simulation is not None else {})
+            self.vars[f"PANELDMX{a}"] = f"T{tag} {a} " + ",".join(str(dmx_source.get(i, 0)) for i in range(a, a + n))  # by SetVar, as the line asks
             return f"Executing : {text}\r\n[Channel]>"
         if text == "List FixtureType":
             return f"Executing : {text}\r\n" + TYPE_LIST.read_text(encoding="utf-8").replace("\n", "\r\n") + "[Channel]>"

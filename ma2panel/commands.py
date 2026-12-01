@@ -4,30 +4,35 @@ import math
 import re
 
 SIMPLE = {"scene_go", "scene_off", "blackout", "master", "page_go", "halt", "resume"}
-FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear", "store_scene", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save",
+FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear", "programmer_clear", "store_scene", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save",
         "nudge", "jog", "aim", "move_start", "move", "zoom", "focus", "strobe", "preset_save", "preset_go", "preset_delete",
+        "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
+        "truss_save", "truss_delete",
         "group_save", "group_delete", "beam_home", "beam_invert", "scene_create", "scenes_import", "page_save",
         "scene_rename", "scene_delete", "hall_save", "fixture_flag", "ma2_read", "ma2_import",
         "ma2_group_go", "ma2_preset_go", "group_store_ma2", "plan_copy", "dmx_map", "undo",
         "scene_slot_find", "scene_slot_cancel", "rdm_list", "rdm_link", "rdm_identify", "patch_plan", "patch_apply", "import_confirm_merge",
         "rdm_prepare", "rdm_start", "rdm_stop", "rdm_check", "blackout_clear"}
-SLIDERS = {"master", "dim", "color", "move", "jog", "zoom", "focus", "strobe"}
+SLIDERS = {"master", "dim", "color", "move", "jog", "zoom", "focus", "strobe", "focus_follow"}
 # Lines built from the plan's fixture and executor numbers: refused while the desk has another show open.
 # Blackout, Master, page change and Stop stay available.
 PLAN_WRITES = (SLIDERS - {"master"}) | {"select_group", "select_fixtures", "store_scene", "nudge", "aim", "move_start", "preset_go",
-                                        "scene_go", "scene_off", "scene_create", "scene_rename", "page_save",
+                                        "focus_marker_go", "scene_go", "scene_off", "scene_create", "scene_rename", "page_save",
                                         "ma2_group_go", "ma2_preset_go", "group_store_ma2"}
 
 
 # Status describes admission by action. Payload, target and per-line validation still run at execution.
-LINK_REQUIRED = PLAN_WRITES | {"master", "blackout", "page_go", "clear", "patch_apply", "rdm_identify", "show_save", "show_load", "undo"}
+LINK_REQUIRED = PLAN_WRITES | {"master", "blackout", "page_go", "clear", "programmer_clear", "patch_apply", "rdm_identify", "show_save", "show_load", "undo"}
 READINESS_ACTIONS = {
     "view": {"show_status", "shows_list"},
     "plan": {"group_save", "group_delete", "layout_save", "hall_save", "fixture_flag", "scene_fade",
-             "preset_save", "preset_delete", "show_bind", "show_open_plan", "plan_copy", "plan_editing",
+             "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete",
+             "focus_marker_calibrate", "focus_marker_predict",
+             "truss_save", "truss_delete",
+             "show_bind", "show_open_plan", "plan_copy", "plan_editing",
              "edit_begin", "edit_end", "fixtures_fetch", "scenes_import", "scene_delete"},
     "light": PLAN_WRITES | {"scene_slot_find", "highlight"},
-    "general": {"master", "blackout", "page_go", "clear"},
+    "general": {"master", "blackout", "page_go", "clear", "programmer_clear"},
     "recovery": {"halt", "resume", "link_connect", "link_drop", "show_identify", "highlight_off",
                  "highlight_ping", "rdm_stop", "rdm_check", "scene_slot_cancel", "undo", "blackout_clear"},
 }
@@ -369,8 +374,10 @@ def build(action: dict, cfg: dict) -> list[str]:
     if not isinstance(action, dict):
         raise ActionError("действие должно быть объектом")
     a = action.get("a")
-    if a in ("halt", "resume", "clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save", "move_start", "move", "preset_save", "preset_go",
-             "preset_delete", "group_save", "group_delete", "beam_home", "beam_invert",
+    if a in ("halt", "resume", "clear", "programmer_clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save", "move_start", "move", "preset_save", "preset_go",
+             "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
+             "truss_save", "truss_delete",
+             "group_save", "group_delete", "beam_home", "beam_invert",
              "scene_create", "scenes_import", "page_save", "scene_rename", "scene_delete", "hall_save", "fixture_flag", "plan_copy"):
         return []
     if a == "page_go":
@@ -448,23 +455,98 @@ def targets(action: dict, cfg: dict) -> list[int] | None:
     return None
 
 
+HALL_WALL_STAGES = ("top", "bottom", "left", "right")
+HALL_CORNER_STAGES = ("top-left", "top-right", "bottom-left", "bottom-right")
+HALL_STAGES = HALL_WALL_STAGES + HALL_CORNER_STAGES
+HALL_STAGE_SHAPES = ("rect", "diagonal", "arc")
+
+
+def _finite_num(value) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def validate_height_z(value) -> float | None:
+    if value is None:
+        return None
+    if not _finite_num(value) or not 0 <= value <= 30:
+        raise ActionError("высота z: нужно число 0–30 метров или null")
+    return round(float(value), 2)
+
+
+def validate_truss_t(value) -> float | None:
+    if value is None:
+        return None
+    if not _finite_num(value) or not 0 <= value <= 1:
+        raise ActionError("truss_t: нужно число 0–1 или null")
+    return round(float(value), 5)
+
+
 def validate_hall(hall) -> dict:
-    if not isinstance(hall, dict) or not {"w", "d", "stage", "stageDepth"} <= set(hall) or set(hall) - {"w", "d", "stage", "stageDepth", "stageWidth", "stageOffset"}:
+    allowed_keys = {"w", "d", "stage", "stageDepth", "stageWidth", "stageOffset", "stageShape", "ceilingHeight", "stageHeight"}
+    if not isinstance(hall, dict) or not {"w", "d", "stage", "stageDepth"} <= set(hall) or set(hall) - allowed_keys:
         raise ActionError("hall: нужны w, d, stage, stageDepth")
-    if any(type(hall[k]) not in (int, float) or not 2 <= hall[k] <= 80
+    if any(not _finite_num(hall[k]) or not 2 <= hall[k] <= 80
            for k in ("w", "d", "stageDepth")):
         raise ActionError("hall: размеры должны быть числами 2–80 метров")
-    if hall["stage"] not in ("top", "bottom", "left", "right"):
-        raise ActionError("hall.stage: нужно top, bottom, left или right")
-    side = hall["d"] if hall["stage"] in ("top", "bottom") else hall["w"]
+    if hall["stage"] not in HALL_STAGES:
+        raise ActionError("hall.stage: нужно top, bottom, left, right, top-left, top-right, bottom-left или bottom-right")
+    is_vertical_wall = hall["stage"] in ("left", "right")
+    side = hall["w"] if is_vertical_wall else hall["d"]
     if hall["stageDepth"] >= side:
         raise ActionError("hall.stageDepth: глубина сцены должна быть меньше стороны зала")
-    width = hall["w"] if hall["stage"] in ("top", "bottom") else hall["d"]
-    if "stageWidth" in hall and (type(hall["stageWidth"]) not in (int, float) or not 0 < hall["stageWidth"] <= width):
+    width = hall["d"] if is_vertical_wall else hall["w"]
+    if "stageWidth" in hall and (not _finite_num(hall["stageWidth"]) or not 0 < hall["stageWidth"] <= width):
         raise ActionError("hall.stageWidth: ширина сцены должна помещаться в зале")
-    if "stageOffset" in hall and (type(hall["stageOffset"]) not in (int, float) or not 0 <= hall["stageOffset"] <= 1):
+    if "stageOffset" in hall and (not _finite_num(hall["stageOffset"]) or not 0 <= hall["stageOffset"] <= 1):
         raise ActionError("hall.stageOffset: нужно число 0–1")
-    return dict(hall)
+    if "stageShape" in hall and hall["stageShape"] is not None:
+        if hall["stageShape"] not in HALL_STAGE_SHAPES:
+            raise ActionError("hall.stageShape: нужно rect, diagonal или arc")
+    if "ceilingHeight" in hall and hall["ceilingHeight"] is not None:
+        if not _finite_num(hall["ceilingHeight"]) or not 2 <= hall["ceilingHeight"] <= 30:
+            raise ActionError("hall.ceilingHeight: высота потолка должна быть числом 2–30 метров")
+    if "stageHeight" in hall and hall["stageHeight"] is not None:
+        if not _finite_num(hall["stageHeight"]) or not 0 <= hall["stageHeight"] <= 3:
+            raise ActionError("hall.stageHeight: высота сцены должна быть числом 0–3 метров")
+    return {k: v for k, v in hall.items() if v is not None}
+
+
+def validate_truss_payload(action: dict, existing: dict | None = None) -> dict:
+    if not isinstance(action, dict):
+        raise ActionError("ферма должна быть объектом")
+    if "label" in action or existing is None:
+        label = parse_label(action)
+    else:
+        label = existing["label"]
+    coords = {}
+    for key in ("x1", "y1", "x2", "y2"):
+        val = action[key] if key in action else (existing[key] if existing is not None else None)
+        if not _finite_num(val) or not 0 <= val <= 1:
+            raise ActionError(f"ферма.{key}: нужно число 0–1")
+        coords[key] = round(float(val), 4)
+    if "z" in action:
+        z = validate_height_z(action["z"])
+    elif existing is not None and "z" in existing:
+        z = validate_height_z(existing["z"])
+    else:
+        z = None
+    out = {"label": label, **coords}
+    if z is not None:
+        out["z"] = z
+    return out
+
+
+def validate_trusses(trusses) -> list[dict]:
+    if not isinstance(trusses, list):
+        raise ActionError("неверные данные плана: trusses")
+    seen = set()
+    out = []
+    for item in trusses:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip() or item["id"] in seen:
+            raise ActionError("неверные данные плана: trusses")
+        seen.add(item["id"])
+        out.append({"id": item["id"], **validate_truss_payload(item)})
+    return out
 
 
 def parse_positions(action: dict, cfg: dict) -> dict[int, tuple[float, float] | None]:

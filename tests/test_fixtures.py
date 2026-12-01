@@ -217,9 +217,20 @@ def test_parse_fixture_type_real_ma2_3963_five_hall_profiles_and_live_dmx():
     assert dmx_map["Mini-B"]["shutter_open"] == [[104, 107], [208, 212], [252, 255]]
     assert dmx_map["Mini-B"]["shutter_closed"] == [[0, 3]]
     assert {"pos", "zoom", "strobe"} <= set(dmx_map["Mini-B"]["has"])
+    assert dmx_map["Mini-B"]["pos_channels"] == {
+        "pan": {"coarse": 9, "fine": 10},
+        "tilt": {"coarse": 11, "fine": 12},
+        "zoom": {"coarse": 13},
+    }
     assert dmx_map["Oxygen"]["shutter_open"] == [[16, 31], [200, 220], [240, 255]]
     assert dmx_map["Oxygen"]["shutter_closed"] == [[0, 7], [8, 15]]
     assert {"pos", "zoom", "strobe"} <= set(dmx_map["Oxygen"]["has"])
+    assert dmx_map["Oxygen"]["pos_channels"] == {
+        "pan": {"coarse": 1, "fine": 2},
+        "tilt": {"coarse": 3, "fine": 4},
+        "zoom": {"coarse": 13},
+    }
+    assert "pos_channels" not in dmx_map["PAR 14X15 SLIM"]
 
     fixtures = [
         {"id": 1, "type": "ARTIST_FL_1000", "address": "1.001"},
@@ -265,3 +276,32 @@ def test_shutter_without_channelsets_stays_unknown_when_not_always_open(fn_xml):
     spec = parse_fixture_type(xml)
     assert spec.get("shutter") == 2 and "shutter_open" not in spec
     assert live_from_dmx([{"id": 1, "type": "T", "address": "1.1"}], {1: 255, 2: 255}, {"T": spec}) == {}
+
+
+def test_parse_fixture_type_pos_channels_phys_ranges():
+    xml = """<?xml version="1.0" encoding="utf-8"?>
+    <MA xmlns="http://schemas.malighting.de/grandma2/xml/MA">
+      <FixtureType name="Spot 16" mode="16bit">
+        <Modules><Module index="0">
+          <ChannelType attribute="DIM" coarse="1"/>
+          <ChannelType attribute="PAN" coarse="2" fine="3">
+            <ChannelFunction from="0" to="100" physfrom="-270" physto="270"/>
+          </ChannelType>
+          <ChannelType attribute="TILT" coarse="4" fine="5" physfrom="-135" physto="135"/>
+          <ChannelType attribute="ZOOM" coarse="6">
+            <ChannelFunction from="0" to="100" physfrom="6" physto="48"/>
+          </ChannelType>
+          <ChannelType attribute="FOCUS" coarse="7" fine="8"/>
+        </Module></Modules>
+        <Instances><Instance index="0" module_index="0" /></Instances>
+      </FixtureType>
+    </MA>"""
+    spec = parse_fixture_type(xml)
+    assert not spec.get("unsupported")
+    assert {"pos", "zoom", "focus"} <= set(spec["has"])
+    assert spec["pos_channels"] == {
+        "pan": {"coarse": 2, "fine": 3, "physfrom": -270.0, "physto": 270.0},
+        "tilt": {"coarse": 4, "fine": 5, "physfrom": -135.0, "physto": 135.0},
+        "zoom": {"coarse": 6, "physfrom": 6.0, "physto": 48.0},
+        "focus": {"coarse": 7, "fine": 8},
+    }

@@ -140,3 +140,260 @@ test('headBeamGeometry builds symmetric perpendicular cones at every angle and r
   assert(Math.abs((gx / gLen) - g.ux) < 0.01 && Math.abs((gy / gLen) - g.uy) < 0.01);
  }
 });
+
+test('focus markers: calibrated head counting, non-collinear Followspot readiness, Pan-wrap detection, and target resolution', async () => {
+  const {
+    calibratedHeadIds,
+    hasNonCollinearPoints,
+    headFollowInfo,
+    followReadyHeads,
+    resolveFollowTargets,
+  } = await import('../src/model.mjs');
+
+  const fixtures = [
+    { id: 1, type: 'PAR', params: ['Dimmer'] },
+    { id: 9, type: 'Head', moves: true, params: ['Dimmer', 'Pan', 'Tilt'] },
+    { id: 10, type: 'Head', moves: true, params: ['Dimmer', 'Pan', 'Tilt'] },
+    { id: 11, type: 'Head', moves: true, missing: true },
+  ];
+  const markers = [
+    { id: 'fm1', x: 0.2, y: 0.2, calibrations: { '9': { pan: -20, tilt: 15 }, '10': { pan: -170, tilt: 15 }, '11': { pan: 0, tilt: 0 } } },
+    { id: 'fm2', x: 0.8, y: 0.2, calibrations: { '9': { pan: 20, tilt: 15 }, '10': { pan: 170, tilt: 15 } } },
+    { id: 'fm3', x: 0.5, y: 0.2, calibrations: { '9': { pan: 0, tilt: 15 } } }, // collinear with fm1 & fm2!
+  ];
+
+  // Missing head #11 is excluded from calibratedHeadIds
+  assert.deepEqual(calibratedHeadIds(markers[0], fixtures, {}), [9, 10]);
+
+  // Collinear 3 points are NOT ready for Followspot
+  assert.equal(hasNonCollinearPoints(markers.map((m) => ({ x: m.x, y: m.y }))), false);
+  assert.equal(headFollowInfo(markers, 9).ready, false);
+  assert.deepEqual(followReadyHeads(markers, fixtures, {}), { readyIds: [], panWrapIds: [] });
+
+  // Adding a 4th non-collinear marker makes head 9 & head 10 ready; head 10 triggers panWrapWarning (>180°)
+  const with4th = [
+    ...markers,
+    { id: 'fm4', x: 0.5, y: 0.8, calibrations: { '9': { pan: 0, tilt: 55 }, '10': { pan: 0, tilt: 55 } } },
+  ];
+  assert.deepEqual(headFollowInfo(with4th, 9), { count: 4, ready: true, panWrapWarning: false });
+  assert.deepEqual(headFollowInfo(with4th, 10), { count: 3, ready: true, panWrapWarning: true });
+  assert.deepEqual(followReadyHeads(with4th, fixtures, {}), { readyIds: [9, 10], panWrapIds: [10] });
+
+  // Target resolution: empty selection -> all ready heads; selected ready head -> only that head; selected PAR -> falls back to all ready
+  assert.deepEqual(resolveFollowTargets([], with4th, fixtures, {}), {
+    ids: [9, 10],
+    allReadyIds: [9, 10],
+    panWrapIds: [10],
+  });
+  assert.deepEqual(resolveFollowTargets([9], with4th, fixtures, {}), {
+    ids: [9],
+    allReadyIds: [9, 10],
+    panWrapIds: [],
+  });
+  assert.deepEqual(resolveFollowTargets([1], with4th, fixtures, {}), {
+    ids: [9, 10],
+    allReadyIds: [9, 10],
+    panWrapIds: [10],
+  });
+});
+
+test('stageGeometry supports 4 wall stages, 4 corner stages, shapes, heights, and preserves stageRect', async () => {
+  const { stageGeometry, stageRect, isCornerStage } = await import('../src/model.mjs');
+
+  // Legacy wall stage defaults to rect shape and 6m ceiling / 0.8m stage
+  const topRect = stageGeometry({ w: 18, d: 24, stage: 'top', stageDepth: 4 });
+  assert.equal(topRect.isCorner, false);
+  assert.equal(topRect.shape, 'rect');
+  assert.equal(topRect.ceilingHeight, 6);
+  assert.equal(topRect.stageHeight, 0.8);
+  assert.equal(topRect.polygon.length, 4);
+  assert.deepEqual(topRect.rect, stageRect({ w: 18, d: 24, stage: 'top', stageDepth: 4 }));
+
+  // Corner stages default to diagonal (3-point triangle) with 1 diagonal front edge
+  for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
+    assert.equal(isCornerStage(corner), true);
+    const geom = stageGeometry({ w: 20, d: 20, stage: corner, stageDepth: 6, stageWidth: 8, ceilingHeight: 9, stageHeight: 1.2 });
+    assert.equal(geom.isCorner, true);
+    assert.equal(geom.shape, 'diagonal');
+    assert.equal(geom.polygon.length, 3);
+    assert.equal(geom.edges.length, 1);
+    assert.equal(geom.ceilingHeight, 9);
+    assert.equal(geom.stageHeight, 1.2);
+
+    const arcGeom = stageGeometry({ w: 20, d: 20, stage: corner, stageDepth: 6, stageWidth: 8, stageShape: 'arc' });
+    assert.equal(arcGeom.shape, 'arc');
+    assert(arcGeom.polygon.length > 10);
+    assert(arcGeom.edges.length >= 16);
+
+    const rectGeom = stageGeometry({ w: 20, d: 20, stage: corner, stageDepth: 6, stageWidth: 8, stageShape: 'rect' });
+    assert.equal(rectGeom.shape, 'rect');
+    assert.equal(rectGeom.polygon.length, 4);
+    assert.equal(rectGeom.edges.length, 2);
+  }
+});
+
+test('computeSnap snaps to fixtures, hall center, diagonal trusses, corner stage edge, and equal spacing', async () => {
+  const { computeSnap } = await import('../src/model.mjs');
+  const hall = { w: 20, d: 20, stage: 'top-left', stageDepth: 6, stageWidth: 6, stageShape: 'diagonal' };
+  const fixtures = [
+    { id: 1, x: 0.2, y: 0.5 },
+    { id: 2, x: 0.4, y: 0.5 },
+    { id: 3, x: 0.61, y: 0.505 },
+  ];
+  // Snap fixture 3 to row Y=0.5 and equal spacing X=0.6
+  const spaced = computeSnap({ x: 0.606, y: 0.505, movingIds: [3], fixtures, trusses: [], hall, tolX: 0.02, tolY: 0.02 });
+  assert.equal(spaced.x, 0.6);
+  assert.equal(spaced.y, 0.5);
+  assert(spaced.guides.some((g) => g.kind === 'spacing'));
+
+  // Snap to hall center (0.5, 0.5)
+  const centerSnap = computeSnap({ x: 0.508, y: 0.494, movingIds: [1], fixtures: [{ id: 1, x: 0.1, y: 0.1 }], trusses: [], hall, tolX: 0.02, tolY: 0.02 });
+  assert.equal(centerSnap.x, 0.5);
+  assert.equal(centerSnap.y, 0.5);
+
+  // Snap orthogonally onto diagonal truss (0.1, 0.4) -> (0.4, 0.1) (x + y = 0.5)
+  const trusses = [{ id: 't1', label: 'Diag', x1: 0.1, y1: 0.4, x2: 0.4, y2: 0.1, z: 5.5 }];
+  const trussSnap = computeSnap({ x: 0.255, y: 0.255, movingIds: [1], fixtures: [{ id: 1, x: 0.8, y: 0.8 }], trusses, hall, tolX: 0.02, tolY: 0.02 });
+  assert(Math.abs(trussSnap.x + trussSnap.y - 0.5) < 1e-4, `expected projection on x+y=0.5, got (${trussSnap.x}, ${trussSnap.y})`);
+  assert(trussSnap.guides.some((g) => g.source === 'truss'));
+
+  // Snap onto diagonal corner stage edge (0.3, 0) -> (0, 0.3) (x + y = 0.3)
+  const stageSnap = computeSnap({ x: 0.155, y: 0.155, movingIds: [1], fixtures: [{ id: 1, x: 0.8, y: 0.8 }], trusses: [], hall, tolX: 0.02, tolY: 0.02 });
+  assert(Math.abs(stageSnap.x + stageSnap.y - 0.3) < 1e-4);
+  assert(stageSnap.guides.some((g) => g.source === 'stage'));
+});
+
+test('alignFixtures, distributeFixtures, lineUpFixtures, and placeFixturesOnTruss compute exact layouts', async () => {
+  const { alignFixtures, distributeFixtures, lineUpFixtures, placeFixturesOnTruss } = await import('../src/model.mjs');
+  const items = [
+    { id: 1, x: 0.1, y: 0.2 },
+    { id: 2, x: 0.3, y: 0.6 },
+    { id: 3, x: 0.9, y: 0.4 },
+  ];
+
+  // Align horizontal (same Y = average 0.4) & vertical (same X = average 0.43333)
+  const ah = alignFixtures(items, 'horizontal');
+  assert(ah.every((f) => Math.abs(f.y - 0.4) < 1e-4));
+  const av = alignFixtures(items, 'vertical');
+  assert(av.every((f) => Math.abs(f.x - (0.1 + 0.3 + 0.9) / 3) < 1e-4));
+
+  // Distribute horizontally keeps endpoints 0.1 and 0.9 and moves middle to 0.5
+  const dh = distributeFixtures(items, 'horizontal');
+  assert.equal(dh.find((f) => f.id === 1).x, 0.1);
+  assert.equal(dh.find((f) => f.id === 2).x, 0.5);
+  assert.equal(dh.find((f) => f.id === 3).x, 0.9);
+
+  // Line up at arbitrary diagonal angle from (0.1, 0.1) to (0.7, 0.7)
+  const diag = [
+    { id: 1, x: 0.1, y: 0.1 },
+    { id: 2, x: 0.5, y: 0.2 },
+    { id: 3, x: 0.7, y: 0.7 },
+  ];
+  const lined = lineUpFixtures(diag, { w: 20, d: 20 });
+  assert.deepEqual(
+    lined.map((f) => [f.x, f.y]),
+    [[0.1, 0.1], [0.4, 0.4], [0.7, 0.7]],
+  );
+
+  // Place along diagonal truss with height Z and angle
+  const truss = { id: 't1', label: 'Diag', x1: 0.2, y1: 0.8, x2: 0.8, y2: 0.2, z: 5.5 };
+  const onTruss = placeFixturesOnTruss(items, truss, { applyZ: true, applyAngle: true, hall: { w: 20, d: 20 } });
+  const xs = onTruss.map((f) => f.x).sort((a, b) => a - b);
+  assert.deepEqual(xs, [0.2, 0.5, 0.8]);
+  assert(onTruss.every((f) => f.z === 5.5 && f.rot === 315 && f.truss_id === 't1' && Number.isFinite(f.truss_t)));
+});
+
+test('project3D and unproject3D roundtrip across yaw/pitch/z planes and match legacy top view at pitch=90', async () => {
+  const { project, project3D, unproject3D, TOP_CAMERA, stageViewBox3D } = await import('../src/model.mjs');
+  const hall = { w: 18, d: 24, stage: 'top', stageDepth: 4, ceilingHeight: 7, stageHeight: 0.8 };
+
+  // At pitch=90, yaw=0, z=0, project3D matches legacy 2D project() exactly
+  for (const [x, y] of [[0, 0], [0.5, 0.5], [1, 1], [0.25, 0.75]]) {
+    const [lx, ly] = project(x, y, true, hall);
+    const [sx, sy] = project3D(x, y, 0, TOP_CAMERA, hall);
+    assert(Math.abs(sx - lx) < 1e-6, `top X mismatch: ${sx} vs ${lx}`);
+    assert(Math.abs(sy - ly) < 1e-6, `top Y mismatch: ${sy} vs ${ly}`);
+  }
+
+  // Roundtrip project3D -> unproject3D across yaw, pitch, and z heights
+  const cameras = [
+    { yaw: 0, pitch: 38 },
+    { yaw: -22, pitch: 38 },
+    { yaw: 45, pitch: 25 },
+    { yaw: 135, pitch: 55 },
+    { yaw: -160, pitch: 15 },
+    { yaw: 90, pitch: 88 },
+    { yaw: 0, pitch: 90 },
+  ];
+  for (const cam of cameras) {
+    for (const zPlane of [0, 0.8, 5.5]) {
+      for (const [x, y] of [[0.15, 0.25], [0.5, 0.5], [0.82, 0.71]]) {
+        const [sx, sy] = project3D(x, y, zPlane, cam, hall);
+        const [ux, uy] = unproject3D(sx, sy, zPlane, cam, hall);
+        assert(Math.abs(ux - x) < 1e-4, `X roundtrip failed for cam=${JSON.stringify(cam)} z=${zPlane}: ${ux} vs ${x}`);
+        assert(Math.abs(uy - y) < 1e-4, `Y roundtrip failed for cam=${JSON.stringify(cam)} z=${zPlane}: ${uy} vs ${y}`);
+      }
+    }
+  }
+
+  // Rotation-invariant 3D viewBox keeps all 8 room corners inside at every yaw
+  const vb = stageViewBox3D(hall, { yaw: -22, pitch: 38 }, []).split(' ').map(Number);
+  assert.equal(vb.length, 4);
+  for (let yaw = 0; yaw < 360; yaw += 30) {
+    for (const x of [0, 1]) {
+      for (const y of [0, 1]) {
+        for (const z of [0, 7]) {
+          const [sx, sy] = project3D(x, y, z, { yaw, pitch: 38 }, hall);
+          assert(sx >= vb[0] && sx <= vb[0] + vb[2], `sx=${sx} clipped outside [${vb[0]}, ${vb[0] + vb[2]}] at yaw=${yaw}`);
+          assert(sy >= vb[1] && sy <= vb[1] + vb[3], `sy=${sy} clipped outside [${vb[1]}, ${vb[1] + vb[3]}] at yaw=${yaw}`);
+        }
+      }
+    }
+  }
+});
+
+test('truss binding helpers: snap binds, align detaches, applyTrussToFixtures syncs', async () => {
+  const {
+    computeSnap,
+    bindFixtureToTruss,
+    applyTrussToFixtures,
+    alignFixtures,
+    distributeFixtures,
+    lineUpFixtures,
+  } = await import('../src/model.mjs');
+  const hall = { w: 20, d: 20, stage: 'top', stageDepth: 4 };
+  const hTruss = { id: 't1', label: 'Front', x1: 0.1, y1: 0.3, x2: 0.9, y2: 0.3, z: 5.5 };
+  const dTruss = { id: 't2', label: 'Diag', x1: 0.1, y1: 0.5, x2: 0.5, y2: 0.1, z: 6.0 };
+
+  // computeSnap returns snappedTruss on horizontal & diagonal trusses
+  const snapH = computeSnap({ x: 0.5, y: 0.305, movingIds: [1], fixtures: [], trusses: [hTruss], hall, tolX: 0.02, tolY: 0.02 });
+  assert(snapH.snappedTruss && snapH.snappedTruss.id === 't1');
+  assert(Math.abs(snapH.snappedTruss.t - 0.5) < 1e-4);
+  assert.equal(snapH.snappedTruss.z, 5.5);
+
+  const snapD = computeSnap({ x: 0.305, y: 0.305, movingIds: [1], fixtures: [], trusses: [dTruss], hall, tolX: 0.02, tolY: 0.02 });
+  assert(snapD.snappedTruss && snapD.snappedTruss.id === 't2');
+  assert(Math.abs(snapD.snappedTruss.t - 0.5) < 1e-4);
+
+  // bindFixtureToTruss + applyTrussToFixtures
+  const patch = bindFixtureToTruss({ id: 1, x: 0.5, y: 0.4 }, hTruss);
+  assert.equal(patch.truss_id, 't1');
+  assert.equal(patch.truss_t, 0.5);
+  assert.equal(patch.z, 5.5);
+  const movedTruss = { ...hTruss, x1: 0.2, y1: 0.6, x2: 0.8, y2: 0.6, z: 6.2 };
+  const synced = applyTrussToFixtures([patch, { id: 2, x: 0.1, y: 0.1 }], movedTruss);
+  assert.equal(synced[0].x, 0.5);
+  assert.equal(synced[0].y, 0.6);
+  assert.equal(synced[0].z, 6.2);
+  assert.equal(synced[1].x, 0.1);
+
+  // Align / distribute / lineUp clear truss binding
+  const boundPair = [
+    { id: 1, x: 0.1, y: 0.2, truss_id: 't1', truss_t: 0 },
+    { id: 2, x: 0.5, y: 0.4, truss_id: 't1', truss_t: 0.5 },
+    { id: 3, x: 0.9, y: 0.3, truss_id: 't1', truss_t: 1 },
+  ];
+  assert(alignFixtures(boundPair, 'horizontal').every((f) => f.truss_id === null && f.truss_t === null));
+  assert(distributeFixtures(boundPair, 'horizontal').every((f) => f.truss_id === null && f.truss_t === null));
+  assert(lineUpFixtures(boundPair, hall).every((f) => f.truss_id === null && f.truss_t === null));
+});

@@ -32,8 +32,14 @@ def demo_data(config, settings, app, ports):
     for fixture in fixtures:
         fixture['name'] = fixture['label']
     maps = {name: {'dim': 1, 'has': []} if n == 3 else
-            {'dim': 1, 'r': 2, 'g': 3, 'b': 4, 'has': ['zoom', 'focus', 'strobe'] if n == 1 else [],
-             **({'strobe': {'attr': 'Strobe', 'open': 0, 'from': 10, 'to': 100}} if n == 1 else {})}
+            {'dim': 1, 'r': 2, 'g': 3, 'b': 4, 'has': ['pos', 'zoom', 'focus', 'strobe'] if n == 1 else [],
+             **({'pos_channels': {
+                    'pan': {'coarse': 5, 'fine': 6, 'physfrom': -270.0, 'physto': 270.0},
+                    'tilt': {'coarse': 7, 'fine': 8, 'physfrom': -135.0, 'physto': 135.0},
+                    'zoom': {'coarse': 9},
+                    'focus': {'coarse': 10},
+                },
+                'strobe': {'attr': 'Strobe', 'open': 0, 'from': 10, 'to': 100}} if n == 1 else {})}
             for n, (name, _) in TYPES.items()}
     config.update(show='Mock show', scene_order_version=1, hall={'w': 18, 'd': 14, 'stage': 'top', 'stageDepth': 4},
                   fixtures=fixtures, dmx_map=maps,
@@ -79,13 +85,33 @@ def seed_mock(mock, config, app):
             ET.SubElement(node, 'Attribute', name=attr)
     mock.export_text = ET.tostring(root, encoding='unicode')
     for no in TYPES:
-        attrs = ['DIM'] if no == 3 else ['DIM', 'COLORRGB1', 'COLORRGB2', 'COLORRGB3'] + (['PAN', 'TILT', 'ZOOM', 'FOCUS', 'STROBE'] if no == 1 else [])
         root = ET.Element('FixtureType'); module = ET.SubElement(root, 'Module')
-        for channel, attr in enumerate(attrs, 1):
-            node = ET.SubElement(module, 'ChannelType', attribute=attr, coarse=str(channel))
-            if attr == 'STROBE':
-                ET.SubElement(node, 'ChannelSet', name='Open', **{'from': '0', 'to': '0'})
-                ET.SubElement(node, 'ChannelSet', name='Strobe', **{'from': '26', 'to': '255'})
+        if no == 1:
+            layout = [
+                ('DIM', 1, None, None),
+                ('COLORRGB1', 2, None, None),
+                ('COLORRGB2', 3, None, None),
+                ('COLORRGB3', 4, None, None),
+                ('PAN', 5, 6, (-270, 270)),
+                ('TILT', 7, 8, (-135, 135)),
+                ('ZOOM', 9, None, None),
+                ('FOCUS', 10, None, None),
+                ('STROBE', 11, None, None),
+            ]
+            for attr, coarse, fine, phys in layout:
+                attrib = {'attribute': attr, 'coarse': str(coarse)}
+                if fine is not None:
+                    attrib['fine'] = str(fine)
+                node = ET.SubElement(module, 'ChannelType', **attrib)
+                if phys is not None:
+                    ET.SubElement(node, 'ChannelFunction', **{'from': '0', 'to': '100', 'physfrom': str(phys[0]), 'physto': str(phys[1])})
+                if attr == 'STROBE':
+                    ET.SubElement(node, 'ChannelSet', name='Open', **{'from': '0', 'to': '0'})
+                    ET.SubElement(node, 'ChannelSet', name='Strobe', **{'from': '26', 'to': '255'})
+        else:
+            attrs = ['DIM'] if no == 3 else ['DIM', 'COLORRGB1', 'COLORRGB2', 'COLORRGB3']
+            for channel, attr in enumerate(attrs, 1):
+                ET.SubElement(module, 'ChannelType', attribute=attr, coarse=str(channel))
         mock.fixture_types[no] = ET.tostring(root, encoding='unicode')
     mock.rdm_devices = [{'uid': f'43500000{i:04X}', 'address': 1+(i-1)*12, 'footprint': 12, 'label': f'Demo RDM {i}'} for i in range(1, 5)]
     def save_show():

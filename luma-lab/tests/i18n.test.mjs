@@ -28,6 +28,11 @@ test("dictionaries match and format plurals and numbers with Intl", () => {
   assert.equal(russian("shell.fixtureCount", { count: 2 }), "2 прибора");
   assert.equal(russian("shell.fixtureCount", { count: 5 }), "5 приборов");
   assert.equal(russian("shell.number", { value: 1234 }), new Intl.NumberFormat("ru").format(1234));
+  assert.equal(english("focus.calibratedCount", { count: 1 }), "1 head");
+  assert.equal(english("focus.calibratedCount", { count: 3 }), "3 heads");
+  assert.equal(russian("focus.calibratedCount", { count: 1 }), "1 голова");
+  assert.equal(russian("focus.calibratedCount", { count: 2 }), "2 головы");
+  assert.equal(russian("focus.calibratedCount", { count: 5 }), "5 голов");
 });
 
 test("every translated variant accepts the same named parameters", () => {

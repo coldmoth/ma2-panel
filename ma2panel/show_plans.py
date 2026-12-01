@@ -4,7 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from .commands import ActionError, patch_rows, validate_hall
+from .commands import ActionError, patch_rows, validate_hall, validate_height_z, validate_truss_t, validate_trusses
+from .focus import validate_focus_markers
 
 
 def read_plan(path: Path):
@@ -95,6 +96,12 @@ def validate_auto_plan(data, prepared):
         require(isinstance(fixture.get("beam", {}), dict), "fixtures.beam")
         require(fixture.get("rdm") is None or isinstance(fixture["rdm"], dict), "fixtures.rdm")
         require(fixture.get("physical_pos") is None or isinstance(fixture["physical_pos"], dict), "fixtures.physical_pos")
+        if fixture.get("z") is not None:
+            validate_height_z(fixture["z"])
+        if fixture.get("truss_id") is not None:
+            require(isinstance(fixture["truss_id"], str) and bool(fixture["truss_id"].strip()), "fixtures.truss_id")
+        if fixture.get("truss_t") is not None:
+            validate_truss_t(fixture["truss_t"])
     for group in rows("groups", "id", named):
         members = group.get("fixtures")
         require(isinstance(members, list) and all(positive(i) for i in members), "groups.fixtures")
@@ -103,6 +110,10 @@ def validate_auto_plan(data, prepared):
         require(string_fields(scene, ("label",)), "scenes.label")
     for preset in rows("presets", "id", named):
         require(isinstance(preset.get("pos"), dict), "presets.pos")
+    if data.get("focus_markers") is not None:
+        validate_focus_markers(data["focus_markers"], prepared)
+    if data.get("trusses") is not None:
+        validate_trusses(data["trusses"])
     for key in ("plan", "dmx_map", "dmx_map_saved", "ma2presets", "attrs"):
         require(isinstance(data.get(key, {}), dict), key)
     pages = data.get("pages", [])
