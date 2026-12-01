@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import mimetypes
 import os
 import re
@@ -42,7 +43,10 @@ from .link import HALTED, LOGIN_OK, NO_LINK, PROMPT, READY, STALE, UNKNOWN, VAR,
 from .scene_recovery import generation_path, journal_path, scene_identity_state
 from .scenes import canonical_exec, identify_scenes, merge_scenes, new_scene, ordered_scenes, slot_candidates
 from .status_evidence import Evidence
-from .scene_runtime import GrandMasterBlackout, transition_lines, store_scene, confirm_manual_scene
+from .scene_runtime import (
+    GrandMasterBlackout, transition_lines, store_scene, confirm_manual_scene,
+    confirm_chaser_scene, create_chaser, grand_probe_command,
+)
 from .commands import LINK_REQUIRED, READINESS_ACTIONS, fade_suffix, failure
 from .commands import nudge_step
 from .hall_trial import ENABLED as HALL_TRIAL
@@ -54,7 +58,11 @@ from . import exports
 from . import rdm_search
 from . import diagnostic_upload
 from types import SimpleNamespace
-from .safety import validate_settings, without_passwords, DEFAULT_MA2, effective_master, effective_safety, load_secret, load_settings, make_guard, redact
+from .safety import (
+    validate_settings, without_passwords, DEFAULT_MA2,
+    effective_master, effective_speed_master, effective_safety,
+    load_secret, load_settings, make_guard, redact,
+)
 
 log = logging.getLogger("bridge")
 HERE = Path(__file__).parent.parent
@@ -72,7 +80,10 @@ def is_loopback(request: Request) -> bool:
 HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Позиция", "jog": "Позиция", "nudge": "Позиция", "aim": "Позиция",
                  "preset_go": "Пресет позиции", "focus_marker_go": "Точка фокуса", "focus_follow": "Ведение цели",
                  "zoom": "Zoom", "focus": "Focus", "strobe": "Стробоскоп", "scene_go": "Сцена",
-                 "scene_off": "Сцена выкл", "blackout": "Затемнение", "blackout_clear": "Сброс затемнения", "scene_create": "Запись сцены", "scene_rename": "Имя сцены",
+                 "scene_off": "Сцена выкл", "scene_flash_start": "Flash", "scene_flash_stop": "Flash выкл",
+                 "scene_kind_set": "Тип сцены", "bpm_set": "Темп (BPM)", "chaser_create": "Создание чейзера",
+                 "chaser_update": "Параметры чейзера",
+                 "blackout": "Затемнение", "blackout_clear": "Сброс затемнения", "scene_create": "Запись сцены", "scene_rename": "Имя сцены",
                  "scene_delete": "Удаление сцены", "page_save": "Имя страницы", "group_save": "Группа", "group_delete": "Удаление группы",
                  "group_store_ma2": "Группа в MA2", "preset_save": "Пресет", "preset_delete": "Удаление пресета",
                  "focus_marker_save": "Точка фокуса", "focus_marker_delete": "Удаление точки фокуса", "focus_marker_calibrate": "Калибровка фокуса",
@@ -83,8 +94,8 @@ HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Пози
                  "show_load": "Загрузка шоу", "show_bind": "План шоу", "plan_copy": "Копия плана", "page_go": "Страница", "undo": "Откат"}
 HISTORY_LIGHT = {"dim", "color", "move", "jog", "nudge", "aim", "preset_go", "focus_marker_go", "focus_follow", "zoom", "focus", "strobe"}
 SCENE_PLAYBACK = {"scene_go", "scene_off"}
-LIGHT_ACTIONS = HISTORY_LIGHT | SCENE_PLAYBACK | {"blackout", "master", "highlight", "highlight_off", "ma2_preset_go"}
-HISTORY_DESK = {"scene_go", "scene_off", "blackout", "scene_create", "scene_rename", "page_save", "group_store_ma2", "show_load",
+LIGHT_ACTIONS = HISTORY_LIGHT | SCENE_PLAYBACK | {"blackout", "master", "bpm_set", "scene_flash_start", "scene_flash_stop", "highlight", "highlight_off", "ma2_preset_go"}
+HISTORY_DESK = {"scene_go", "scene_off", "blackout", "bpm_set", "scene_create", "chaser_create", "chaser_update", "scene_rename", "page_save", "group_store_ma2", "show_load",
                 "show_bind", "plan_copy", "page_go", "programmer_clear"}
 MISSING = object()
 
@@ -186,18 +197,19 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     blackout = GrandMasterBlackout(Path(config_path).parent / "blackout.json", save_config)
     clients: set[WebSocket] = set()
     sessions: dict[WebSocket, dict] = {}  # per tab: selection and the pan/tilt the gesture started from
-    state = {"values_revision": 0, "plan_epoch": 0, "master": None, "read_freshness": {"fixtures": False, "ma2": False, "scenes": False}, "shown": {}, "tracked": True, "page": None, "show": {"name": None, "source": "unknown"}, "export_file": None, "loading": None, "live": {}, "dmx": {}, "dmx_read": None, "type_reads": {}, "rdm": None, "export_trace": None, "export_probe": None,
+    state = {"values_revision": 0, "plan_epoch": 0, "master": None, "bpm": 120.0 if mock else None, "read_freshness": {"fixtures": False, "ma2": False, "scenes": False}, "shown": {}, "tracked": True, "page": None, "show": {"name": None, "source": "unknown"}, "export_file": None, "loading": None, "live": {}, "dmx": {}, "dmx_read": None, "type_reads": {}, "rdm": None, "export_trace": None, "export_probe": None,
              "show_load": {"state": "idle", "name": None, "reason": ""}, "shows": {},
              "sent": {}, "no_attr": {}, "panel_pos_cache": {}, "last_follow_at": None, "follow_last_sent": {}}  # what the panels display, shared; sent: {fid: attrs the panel itself put into its programmer}
+    active_flashes: dict[str, dict] = {}
     active_operations = {}
     operation = ContextVar("operation", default=None)
     bridge_epoch = uuid.uuid4().hex
     state["blackout_epoch"] = 0
-    config_writes = {"scene_fade", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
+    config_writes = {"scene_fade", "scene_kind_set", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
                      "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate",
                      "truss_save", "truss_delete",
                      "beam_home", "beam_invert", "dmx_map", "rdm_link",
-                     "scene_create", "scene_rename", "scene_delete", "page_save", "scenes_import",
+                     "scene_create", "chaser_create", "chaser_update", "scene_rename", "scene_delete", "page_save", "scenes_import",
                      "ma2_import", "fixtures_fetch", "import_confirm_merge", "plan_copy", "show_bind",
                      "show_open_plan", "show_load", "patch_apply", "undo"}
 
@@ -262,6 +274,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                            "rdm_search": rdm.snapshot(), "blackout": dict(blackout.state), "blackout_epoch": state["blackout_epoch"],
                            "safety": {"mode": mode, "fixtures": sorted(allowed_fixtures), "scenes": sorted(allowed_scenes),
                                       "store": sorted(store_execs), "master": safety["allow_master"] or mode == "full",
+                                      "speed": safety.get("allow_speed", False) or mode == "full",
                                       "page": safety["allow_page_change"] or mode == "full",
                                       **{k: safety[k] for k in ("allow_fixture_read", "allow_highlight", "allow_show_load", "allow_show_save", "allow_group_store", "allow_layout_import", "allow_patch", "allow_rdm")}}}}
 
@@ -288,9 +301,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                            "dmx_map": {k: v for k, v in cfg.get("dmx_map", {}).items() if not v.get("stale") and not v.get("unsupported")},
                            "plans": plans, "revision": revision_token(), "patch": patch_rows(cfg["fixtures"])}}
 
+    def flashing_ids():
+        return sorted({entry["id"] for entry in active_flashes.values()})
+
     def scenes_msg():
         values, meta = scene_evidence.snapshot(sc["id"] for sc in cfg["scenes"])
-        return {"running": values, "running_meta": meta}
+        return {"running": values, "running_meta": meta, "flashing": flashing_ids()}
 
     def values_meta():
         attrs = sent_evidence.snapshot(k for k in sent_evidence.records if k.startswith("sent:"))[1]
@@ -298,8 +314,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         summary = ({"source": "panel", "freshness": "fresh" if any(m["freshness"] == "fresh" for m in records) else "stale",
                     "updated_at": max(m["updated_at"] for m in records)} if records else
                    {"source": "unknown", "freshness": "unknown", "updated_at": None})
+        master = value_evidence.snapshot(["master"])[1]["master"]
+        if master["freshness"] != "fresh":
+            master = sent_evidence.snapshot(["master"])[1]["master"]
         return {**attrs, "shown": summary,
-                "master": sent_evidence.snapshot(["master"])[1]["master"],
+                "master": master,
                 "live": value_evidence.snapshot(["live"])[1]["live"]}
 
     def known_shown():
@@ -329,7 +348,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         state["values_revision"] += 1
         # Panel-sent values only; none of these are physical readback.
         sent = {fid: {k: v for k, v in entry.items() if k in state["sent"].get(fid, ())} for fid, entry in known_shown().items()}
-        return {"values_revision": state["values_revision"], "master": state["master"], "shown": {fid: entry for fid, entry in sent.items() if entry}, "tracked": state["tracked"], "page": state["page"], "live": state["live"], "values_meta": values_meta(),
+        return {"values_revision": state["values_revision"], "master": state["master"], "bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"], "shown": {fid: entry for fid, entry in sent.items() if entry}, "tracked": state["tracked"], "page": state["page"], "live": state["live"], "values_meta": values_meta(),
                 **({"simulation": app.state.mock.simulation_output() if link.ready else {}} if mock and hasattr(app.state, "mock") else {})}
 
     def session_msg(ws, msg):
@@ -801,8 +820,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return reason("scene_overwrite_disabled", "перезапись существующей сцены отключена: запишите новую сцену в пустой executor")
         feature = {"move_start": "move", "nudge": "move", "jog": "move", "aim": "move", "preset_go": "move", "preset_save": "move",
                    "focus_marker_go": "move", "focus_follow": "move",
-                   "scene_go": "scenes", "scene_off": "scenes", "blackout": "scenes",
-                   "scene_slot_find": "store", "scene_create": "store", "store_scene": "store"}.get(a, a)
+                   "scene_go": "scenes", "scene_off": "scenes", "scene_flash_start": "scenes", "scene_flash_stop": "scenes",
+                   "scene_flash_ping": "scenes", "chaser_update": "scenes", "blackout": "scenes",
+                   "scene_slot_find": "store", "scene_create": "store", "chaser_create": "store", "store_scene": "store"}.get(a, a)
         value = features.get(feature, True)
         if value is False:
             return reason("feature_disabled", f"функция «{feature}» отключена в настройках (features.{feature})")
@@ -810,12 +830,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return reason("feature_disabled", f"функция «{feature}» заблокирована: {value}")
         if mode == "full":
             return None
-        if a in ("store_scene", "scene_create", "scene_slot_find") and mode == "store":
+        if a in ("store_scene", "scene_create", "chaser_create", "scene_slot_find") and mode == "store":
             return None
-        if a in ("store_scene", "scene_create", "scene_slot_find", "scene_rename", "page_save"):
+        if a in ("store_scene", "scene_create", "chaser_create", "scene_slot_find", "scene_rename", "page_save"):
             return reason("safety_denied", f"запись в пульт и служебные действия заблокированы в режиме {mode}")
         if a == "master" and not safety["allow_master"]:
             return reason("safety_denied", "общая яркость (SpecialMaster 2.1) заблокирована: allow_master в settings.json")
+        if a == "bpm_set" and not safety.get("allow_speed", False):
+            return reason("safety_denied", "темп (SpeedMaster) заблокирован: allow_speed в settings.json")
         if a == "page_go" and not safety["allow_page_change"]:
             return reason("safety_denied", "смена страницы пульта заблокирована: allow_page_change в settings.json")
         return None
@@ -922,7 +944,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         result_meta = result_meta or {}
         if a == "master":
             state["master"] = float(action["v"])
+            value_evidence.invalidate(["master"])
             sent_evidence.observe("master", state["master"])
+        elif a == "bpm_set":
+            state["bpm"] = round(float(action["bpm"]), 1)
         elif a == "preset_go":
             s["selection"], s["base"] = list(values), None
         elif a in ("dim", "color"):
@@ -1179,10 +1204,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             scene = find(cfg["scenes"], action.get("id"))
             check_scene(scene["exec"])
         if a == "scene_go":
+            if scene.get("kind") == "chaser":
+                return [f"Go Executor {scene['exec']}"], {}
             return transition_lines(action, cfg, lambda ex: mode == "full" or ex in allowed_scenes, transition_owners), {}
         if a == "blackout":
             raise ActionError("Blackout выполняется отдельной транзакцией Grand Master")
-        return build(action, {**cfg, "master": effective_master(settings, cfg)}), {}
+        return build(action, {**cfg, "master": effective_master(settings, cfg), "speed_master": effective_speed_master(settings, cfg)}), {}
 
     def read_scene_identity(ex, scene):
         try:
@@ -1280,7 +1307,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             gen = link._gen  # a drop and reconnect in the middle must not let the second half of the lines through
             stop_epoch = link._stop_epoch
             transition_owners = {}
-            if a == "scene_go":
+            if a == "scene_go" and scene.get("kind") != "chaser":
                 owned = owned_scene_execs()
                 for ex, identity in sorted(owned.items()):
                     reason = scene_release_reason(ex, identity)
@@ -1312,10 +1339,13 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                                     update_show(show_from(reply))
                                     check_show()
                                 return reply
-                            affected = {scene['exec']}
-                            affected.update(line.rsplit(' ', 1)[-1] for line in lines if line.startswith('Masterfade '))
-                            for ex in sorted(affected):
-                                await confirm_manual_scene(send_probe, ex)
+                            if scene.get("kind") == "chaser":
+                                await confirm_chaser_scene(send_probe, scene["exec"])
+                            else:
+                                affected = {scene['exec']}
+                                affected.update(line.rsplit(' ', 1)[-1] for line in lines if line.startswith('Masterfade '))
+                                for ex in sorted(affected):
+                                    await confirm_manual_scene(send_probe, ex)
                         check_scene_intent(action)
                 except ActionError as e:
                     if scene is not None:
@@ -1339,7 +1369,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         raise ActionError("контекст затемнения изменился; оставшиеся команды отменены")
                     return reply
                 try:
+                    restored = blackout.previous if blackout.state['phase'] == 'active' else 0.0
                     await blackout.toggle(send_blackout, context)
+                    state['master'] = round(restored, 1)
+                    value_evidence.invalidate(['master'])
+                    sent_evidence.observe('master', state['master'])
+                    dmx_wake.set()
                     return None
                 except (ActionError, OSError) as e:
                     return str(e)
@@ -1392,7 +1427,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     return "прежние отправленные значения устарели"
                 if expected_context is not None and expected_context != history_context():
                     return "изменилось шоу, план или соединение"
-                starting = a == 'scene_go' and line.startswith('Goto Cue 1 Executor ')
+                starting = a == 'scene_go' and (line.startswith('Goto Cue 1 Executor ') or (scene.get('kind') == 'chaser' and line.startswith('Go Executor ')))
                 stopping = a in SCENE_PLAYBACK and line.startswith('Off Executor ')
                 def can_send():
                     nonlocal reason
@@ -1414,7 +1449,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     continue
                 if stopping:
                     owned_scene_execs().pop(line[len('Off Executor '):], None)
-                if starting and still_current():
+                if starting and still_current() and scene.get('kind') != 'chaser':
                     last = link.last
                     uncertain = (last is not None and last is not last_before
                                  and last['cmd'] == line and last['status'] == 'unknown')
@@ -1458,6 +1493,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             state["sent"].get(fid, set()).discard(attr)
                             sent_evidence.invalidate([f"sent:{fid}:{attr}"])
             remember(a, action, ids, values, s, result_meta)
+            if a == "bpm_set":
+                await broadcast({"bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"]})
             if a == "focus_follow":
                 state["last_follow_at"] = time.monotonic()
             if a in ("scene_go", "scene_off", "blackout"):
@@ -1800,6 +1837,34 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     f["id"]: [state["dmx"].get(a + i) for i in range(f.get("footprint") or 0)]
                     for f in cfg["fixtures"] if (a := absolute(f.get("address")))}})
 
+    async def release_flash(ex: str, *, mode_override: str | None = None):
+        entry = active_flashes.pop(ex, None)
+        mode_used = mode_override or (entry["mode"] if entry else "temp")
+        if entry is None and mode_override is None:
+            return
+        verb = "Flash" if mode_used == "flash" else "Temp"
+        line = f"{verb} Off Executor {ex}"
+        if link.ready and not guard(line):
+            try:
+                await link.send(line, quiet=True)
+            except Exception:
+                log.debug("flash release failed for %s", ex, exc_info=True)
+        dmx_wake.set()
+        await broadcast({"flashing": flashing_ids()})
+
+    async def release_flashes(ws=None):
+        targets = [ex for ex, entry in list(active_flashes.items()) if ws is None or entry.get("ws") is ws]
+        for ex in targets:
+            await release_flash(ex)
+
+    async def poll_flash_watchdog():
+        while True:
+            await asyncio.sleep(0.25)
+            now = time.monotonic()
+            expired = [ex for ex, entry in list(active_flashes.items()) if now > entry.get("expires", 0)]
+            for ex in expired:
+                await release_flash(ex)
+
     async def poll_simulation():
         previous = None
         while True:
@@ -2026,7 +2091,19 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         # A light command executed after this DMX sample was taken; discard stale bytes and re-read promptly.
                         dmx_cycle["index"] = (dmx_cycle["index"] - 1) % len(chunks)
                         return 0.05
+                    gm_nonce = uuid.uuid4().hex[:16]
+                    gm_ok = False
+                    if safety['mode'] == 'full':
+                        try:
+                            gm_ok, _ = await link.send(grand_probe_command(gm_nonce), quiet=True, gen=gen)
+                        except (ActionError, OSError):
+                            log.debug('Grand Master probe failed', exc_info=True)
                     ok, listvar = await link.send("ListVar", quiet=True, gen=gen)
+                    if gm_ok and ok:
+                        matches = re.findall(rf'(?m)^\s*(?:Global\s*:\s*)?\$PANELGM\s*=\s*"?{gm_nonce} (\d+(?:\.\d+)?)\s*%?"?[ \t]*\r?$', listvar)
+                        if len(matches) == 1 and 0 <= float(matches[0]) <= 100:
+                            state['master'] = round(float(matches[0]), 1)
+                            value_evidence.observe('master', state['master'])
                     # ListVar retains other chunks indefinitely; only this chunk is evidence for this poll.
                     dmx = parse_dmx(listvar, span=span, nonce=nonce) if ok else {}
         finally:
@@ -2071,7 +2148,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             # A bad universe backs off independently; healthy universes keep their cadence.
             dmx_cycle["retry_after"][span] = now + READ_RETRY_S
             state["live"] = live_with_position(cfg["fixtures"], state["dmx"], cfg.get("dmx_map", {}))
-            await broadcast({"live": state["live"], "values_meta": values_meta()})
+            await broadcast({"live": state["live"], "master": state["master"], "values_meta": values_meta()})
             return READ_RETRY_S if len(chunks) == 1 else pause
         dmx_cycle["retry_after"].pop(span, None)
         state["last_dmx_success"] = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -2080,7 +2157,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         dmx = state["dmx"]
         live = live_with_position(cfg["fixtures"], dmx, cfg.get("dmx_map", {}))
         state["live"] = live
-        await broadcast({"live": live, "values_meta": values_meta()})
+        await broadcast({"live": live, "master": state["master"], "values_meta": values_meta()})
         await broadcast({"dmx": {f["id"]: [dmx.get(a + i) for i in range(f.get("footprint") or 0)]
                                  for f in cfg["fixtures"] if (a := absolute(f.get("address")))}})
         return pause
@@ -3203,6 +3280,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 raise
             state["plan_epoch"] += 1
             invalidate_scene_offers()
+            await release_flashes()
             state["master"] = None
             state["read_freshness"] = dict.fromkeys(("fixtures", "ma2", "scenes"), False)
             state["loading"] = name
@@ -3296,7 +3374,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if type(epoch) is not int or epoch < state["auto_plan_epoch"]:
                 return refusal(a, reason("plan_context_changed", "План изменился; начните новое действие."))
         intent_ticket = action_ticket(ws)
-        if s.get("simple") and a not in ("scene_go", "scene_off", "blackout"):
+        if s.get("simple") and a not in ("scene_go", "scene_off", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "blackout"):
             return {**failure("в простом режиме недоступно", "permission_denied"), "a": a}
         if a == "plan_editing":
             active = action.get("active")
@@ -3318,6 +3396,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             link.halted = True
             invalidate_scene_offers()
             throttle.clear()
+            await release_flashes()
             for session in sessions.values():
                 session["base"] = None
             log.warning("ПЕРЕДАЧА ОСТАНОВЛЕНА (%s)", ws.client.host if ws.client else "?")
@@ -3589,6 +3668,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 intent_ticket = action_ticket(ws)
                 cancelled_ops = [op for op in active_operations.values() if op.get("retain") and op["a"] in SLIDERS]
                 throttle.clear()
+                await release_flashes()
                 invalidate_evidence()
                 if highlight["state"] != "idle":
                     highlight_stuck("затемнение отменило прежнее восстановление подсветки")
@@ -3801,6 +3881,202 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     cfg["fixtures"] = fixtures
                 await broadcast(config_msg())
                 return {"ok": True, "a": a, **({"truss": entry} if entry is not None else {})}
+            if a == "scene_flash_ping":
+                sc = find(cfg["scenes"], action.get("id"))
+                ex = sc["exec"]
+                entry = active_flashes.get(ex)
+                if entry and entry.get("ws") is ws:
+                    entry["expires"] = time.monotonic() + 3.0
+                return {"ok": True, "a": a}
+            if a in ("scene_flash_start", "scene_flash_stop"):
+                sc = find(cfg["scenes"], action.get("id"))
+                ex = sc["exec"]
+                check_scene(ex)
+                if a == "scene_flash_start":
+                    mode_used = action.get("mode") or sc.get("flash_mode") or "temp"
+                    if mode_used not in ("temp", "flash"):
+                        raise ActionError("flash mode: нужен temp или flash")
+                    line = f"{'Flash' if mode_used == 'flash' else 'Temp'} On Executor {ex}"
+                    if why := guard(line):
+                        raise ActionError(why)
+                    async with action_lock:
+                        if state["loading"]:
+                            raise ActionError("идёт загрузка шоу", code="show_loading")
+                        check_show()
+                        ok, reply = await link.send(line, gen=link._gen)
+                        if not ok:
+                            raise ActionError(reply.strip() or "ошибка пульта")
+                        active_flashes[ex] = {
+                            "id": sc["id"],
+                            "exec": ex,
+                            "mode": mode_used,
+                            "ws": ws,
+                            "expires": time.monotonic() + 3.0,
+                        }
+                    state["last_light_at"] = time.monotonic()
+                    dmx_wake.set()
+                    await broadcast({"flashing": flashing_ids()})
+                    return {"ok": True, "a": a}
+                else:
+                    entry = active_flashes.get(ex)
+                    mode_used = (entry["mode"] if entry else None) or action.get("mode") or sc.get("flash_mode") or "temp"
+                    if mode_used not in ("temp", "flash"):
+                        raise ActionError("flash mode: нужен temp или flash")
+                    async with action_lock:
+                        await release_flash(ex, mode_override=mode_used)
+                    state["last_light_at"] = time.monotonic()
+                    return {"ok": True, "a": a}
+            if a == "scene_kind_set":
+                async with action_lock:
+                    scenes = list(cfg["scenes"])
+                    target_sc = find(scenes, action.get("id"))
+                    updated_sc = dict(target_sc)
+                    if "kind" in action:
+                        if action["kind"] not in ("scene", "chaser", "flash"):
+                            raise ActionError("kind: нужен scene, chaser или flash")
+                        updated_sc["kind"] = action["kind"]
+                    if "flash_mode" in action:
+                        if action["flash_mode"] not in ("temp", "flash"):
+                            raise ActionError("flash_mode: нужен temp или flash")
+                        updated_sc["flash_mode"] = action["flash_mode"]
+                    updated_scenes = [updated_sc if sc is target_sc else sc for sc in scenes]
+                    save_working_plan({**cfg, "attrs": original_attrs, "scenes": updated_scenes})
+                    cfg["scenes"] = updated_scenes
+                await broadcast(config_msg())
+                return {"ok": True, "a": a, "scene": updated_sc}
+            if a == "chaser_create":
+                label = parse_label(action)
+                if '"' in label:
+                    raise ActionError("в имени нельзя кавычки")
+                page = page_number(action, "page")
+                raw_sources = action.get("source_scene_ids")
+                if not isinstance(raw_sources, list) or not 2 <= len(raw_sources) <= 24:
+                    raise ActionError("чейзер: нужно от 2 до 24 исходных сцен")
+                direction = action.get("direction", "forward")
+                if direction not in ("forward", "backward", "bounce", "random"):
+                    raise ActionError("direction: нужен forward, backward, bounce или random")
+                step_fade = action.get("step_fade", 0)
+                if isinstance(step_fade, bool) or not isinstance(step_fade, (int, float)) or not math.isfinite(step_fade) or not 0 <= step_fade <= 100:
+                    raise ActionError("step_fade: нужно число 0-100")
+                speed_master = action.get("speed_master") or effective_speed_master(settings, cfg)["id"]
+                if not isinstance(speed_master, str) or not re.fullmatch(r"3\.(?:[1-9]|1[0-5])", speed_master):
+                    raise ActionError("speed_master: нужен 3.1–3.15")
+                async with action_lock:
+                    if not ticket_valid(intent_ticket):
+                        raise ActionError("контекст действия изменился; запись отменена")
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    gen = link._gen
+                    await confirm_write_show(gen)
+                    scenes = list(cfg["scenes"])
+                    source_scenes = []
+                    for sid in raw_sources:
+                        sc = find(scenes, sid)
+                        if sc.get("kind") == "chaser":
+                            raise ActionError("нельзя вложить чейзер в чейзер")
+                        check_scene(sc["exec"])
+                        source_scenes.append(sc)
+                    ex = canonical_exec(str(action.get("exec")))
+                    if "token" in action:
+                        offer = s.pop("scene_offer", None)
+                        if (not offer or action.get("token") != offer["token"] or ex != offer["exec"]
+                                or offer_context() != offer["context"] or time.monotonic() >= offer["expires"]):
+                            raise ActionError("предложение места устарело; выполните поиск заново")
+                    if str(action.get("confirm")) != ex:
+                        raise ActionError("запись не подтверждена: confirm должен совпасть с номером executor")
+                    if mode == "store" and ex not in store_execs:
+                        raise ActionError(f"executor {ex} не в store_execs")
+                    if mode == "test":
+                        raise ActionError("запись чейзера заблокирована в режиме test")
+                    if any(str(sc["exec"]) == ex for sc in scenes):
+                        raise ActionError(f"executor {ex} уже используется в панели")
+                    if exec_page(ex) != page:
+                        raise ActionError("страница не совпадает с номером executor")
+                    ok, reply = await link.send(f"List Executor {ex}", gen=gen)
+                    if not ok:
+                        raise ActionError(reply.strip() or "ошибка пульта")
+                    verdict, why = exec_verdict(reply, ex, empty_re)
+                    if verdict != "empty":
+                        raise ActionError(why)
+                    async def send_chaser(line):
+                        if not ticket_valid(intent_ticket):
+                            raise ActionError("контекст действия изменился; запись отменена")
+                        if why_g := guard(line):
+                            raise ActionError(why_g)
+                        ok_l, rep_l = await link.send(line, gen=gen)
+                        if not ok_l:
+                            raise ActionError(rep_l.strip() or "ошибка пульта")
+                        return rep_l
+                    await create_chaser(
+                        send_chaser,
+                        ex,
+                        label,
+                        [sc["exec"] for sc in source_scenes],
+                        speed_master=speed_master,
+                        step_fade=float(step_fade),
+                    )
+                    entry = {
+                        **new_scene(ex, label),
+                        "named": True,
+                        "kind": "chaser",
+                        "flash_mode": "temp",
+                        "chaser": {
+                            "steps": [{"scene_id": sc["id"], "exec": sc["exec"], "label": sc["label"]} for sc in source_scenes],
+                            "direction": direction,
+                            "step_fade": round(float(step_fade), 1),
+                            "speed_master": speed_master,
+                        },
+                    }
+                    updated_scenes = scenes + [entry]
+                    save_working_plan({**cfg, "attrs": original_attrs, "scenes": updated_scenes})
+                    cfg["scenes"] = updated_scenes
+                    if mock and hasattr(app.state, "mock"):
+                        ch_meta = app.state.mock.chaser_execs.setdefault(
+                            ex, {"steps": [], "direction": direction, "step_fade": float(step_fade), "speed_master": speed_master, "started_at": app.state.mock.clock()}
+                        )
+                        ch_meta["direction"] = direction
+                        ch_meta["step_fade"] = float(step_fade)
+                await broadcast(config_msg())
+                await broadcast(scenes_msg())
+                return {"ok": True, "a": a, "scene": entry}
+            if a == "chaser_update":
+                async with action_lock:
+                    if state["loading"]:
+                        raise ActionError("идёт загрузка шоу", code="show_loading")
+                    scenes = list(cfg["scenes"])
+                    target_sc = find(scenes, action.get("id"))
+                    if target_sc.get("kind") != "chaser":
+                        raise ActionError("сцена не является чейзером")
+                    ex = target_sc["exec"]
+                    check_scene(ex)
+                    ch = dict(target_sc.get("chaser") or {})
+                    if "direction" in action:
+                        if action["direction"] not in ("forward", "backward", "bounce", "random"):
+                            raise ActionError("direction: нужен forward, backward, bounce или random")
+                        ch["direction"] = action["direction"]
+                    if "step_fade" in action:
+                        sf = action["step_fade"]
+                        if isinstance(sf, bool) or not isinstance(sf, (int, float)) or not math.isfinite(sf) or not 0 <= sf <= 100:
+                            raise ActionError("step_fade: нужно число 0-100")
+                        line = f"StepFade {round(float(sf), 1):g} Executor {ex}"
+                        if why := guard(line):
+                            raise ActionError(why)
+                        check_show()
+                        ok, reply = await link.send(line, gen=link._gen)
+                        if not ok:
+                            raise ActionError(reply.strip() or "ошибка пульта")
+                        ch["step_fade"] = round(float(sf), 1)
+                    updated_sc = {**target_sc, "chaser": ch}
+                    updated_scenes = [updated_sc if sc is target_sc else sc for sc in scenes]
+                    save_working_plan({**cfg, "attrs": original_attrs, "scenes": updated_scenes})
+                    cfg["scenes"] = updated_scenes
+                    if mock and hasattr(app.state, "mock") and ex in app.state.mock.chaser_execs:
+                        if "direction" in ch:
+                            app.state.mock.chaser_execs[ex]["direction"] = ch["direction"]
+                        if "step_fade" in ch:
+                            app.state.mock.chaser_execs[ex]["step_fade"] = float(ch["step_fade"])
+                await broadcast(config_msg())
+                return {"ok": True, "a": a, "scene": updated_sc}
             if a in ("scene_create", "page_save"):
                 label = parse_label(action)
                 if '"' in label:
@@ -4204,7 +4480,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 if app.state.mock.simulation is None:
                     app.state.mock.configure_simulation(cfg)
                 tasks.append(asyncio.create_task(poll_simulation()))
-            tasks += [asyncio.create_task(browser_update.watch_orphan(app, HERE)), asyncio.create_task(link.run()), asyncio.create_task(throttle.run()), asyncio.create_task(highlight_lease()), asyncio.create_task(expire_evidence())]
+            tasks += [asyncio.create_task(browser_update.watch_orphan(app, HERE)), asyncio.create_task(link.run()), asyncio.create_task(throttle.run()), asyncio.create_task(highlight_lease()), asyncio.create_task(poll_flash_watchdog()), asyncio.create_task(expire_evidence())]
             tasks.append(asyncio.create_task(diagnostic_uploader.run()))
             if poll_seconds:
                 tasks.append(asyncio.create_task(poll_running()))
@@ -4526,6 +4802,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 task = asyncio.create_task(highlight_disconnect(ws))
                 bg.add(task)
                 task.add_done_callback(bg.discard)
+            if any(entry.get("ws") is ws for entry in active_flashes.values()):
+                ftask = asyncio.create_task(release_flashes(ws))
+                bg.add(ftask)
+                ftask.add_done_callback(bg.discard)
 
     files = exports.bind(link, ma2, export_dir, export_extra, state, config_path, safe_data)
     export_folders, listing, save_diag_json, export_type, export_once, run_export_probe = (

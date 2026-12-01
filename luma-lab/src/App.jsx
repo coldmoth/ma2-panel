@@ -18,7 +18,9 @@ import LayoutWorkspace from "./LayoutWorkspace.jsx";
 import FocusCalibrator from "./FocusCalibrator.jsx";
 import Inspector, { TactileCapsule } from "./Inspector.jsx";
 import InspectorDock, { useInspectorSize } from "./InspectorDock.jsx";
-import Scenes, { HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
+import Scenes, { ChaserBuilderModal, HallScenesPanel, RecordSceneModal } from "./Scenes.jsx";
+import BpmControl from "./BpmControl.jsx";
+import { recordTap } from "./bpm.mjs";
 import Settings, { LegacyFrame } from "./Settings.jsx";
 import OnboardingWizard from "./OnboardingWizard.jsx";
 import useHotkeys from "./useHotkeys.jsx";
@@ -73,6 +75,9 @@ export default function App() {
   const [clearingManual, setClearingManual] = useState(false);
   const [releasingHighlight, setReleasingHighlight] = useState(false);
   const [clearingBlackout, setClearingBlackout] = useState(false);
+  const [tapFlash, setTapFlash] = useState(false);
+  const tapTimesRef = useRef([]);
+  const tapFlashTimer = useRef(null);
   const [wizardOpen, setWizardOpen] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get("setup") === "1";
@@ -253,6 +258,26 @@ export default function App() {
     }
   }, [config]);
 
+  function setBpmValue(bpm) {
+    return bridge.action({ a: "bpm_set", bpm }).catch((e) => bridge.report(e));
+  }
+
+  function handleTapTempo() {
+    const blocked = bridge.blockReason("bpm_set");
+    if (blocked) {
+      bridge.report(blocked);
+      return;
+    }
+    setTapFlash(true);
+    clearTimeout(tapFlashTimer.current);
+    tapFlashTimer.current = setTimeout(() => setTapFlash(false), 160);
+    const result = recordTap(tapTimesRef.current, performance.now());
+    tapTimesRef.current = result.taps;
+    if (result.bpm !== null) {
+      setBpmValue(result.bpm);
+    }
+  }
+
   useHotkeys({
     state,
     step,
@@ -260,6 +285,7 @@ export default function App() {
     invalidSlots,
     onArm: setArmed,
     onHelp: () => setModal("shortcuts"),
+    onTapTempo: handleTapTempo,
     enabled: !wizardOpen && !calibratingMarkerId && page !== "settings" && page !== "layout",
     movementEnabled: tools.pos !== false,
   });
@@ -395,6 +421,7 @@ export default function App() {
   const blackoutBlock = bridge.blockReason("blackout");
   const blackoutClearBlock = bridge.blockReason("blackout_clear");
   const masterBlock = bridge.blockReason("master");
+  const bpmBlock = bridge.blockReason("bpm_set");
   const undoBlock = bridge.blockReason("undo");
   const programmerClearBlock = bridge.blockReason("programmer_clear");
   const highlightOffBlock = bridge.blockReason("highlight_off");
@@ -638,6 +665,15 @@ export default function App() {
               onClick={runProgrammerClear}
             />
           </span>
+          <BpmControl
+            bpm={state.bpm}
+            speedMaster={state.speedMaster || "3.1"}
+            disabled={!!bpmBlock || !!draft}
+            blockReason={bpmBlock}
+            tapFlash={tapFlash}
+            onTap={handleTapTempo}
+            onSetBpm={setBpmValue}
+          />
           <div className="grandmaster" title={errorMessage(masterBlock, t)}>
             <Icon name="sun" size={15} />
             <Range
@@ -954,6 +990,7 @@ export default function App() {
               state={state}
               slots={slotIds}
               onRecord={() => setModal("recordScene")}
+              onCreateChaser={() => setModal("createChaser")}
               onClassicEditor={state.status?.mock === true ? () => setModal("sceneEditor") : undefined}
               onShortcuts={() => setModal("shortcuts")}
             />
@@ -1008,6 +1045,7 @@ export default function App() {
                 compact={false}
                 inert={!!draft}
                 onRecord={() => setModal("recordScene")}
+                onCreateChaser={() => setModal("createChaser")}
                 onShortcuts={() => setModal("shortcuts")}
                 onAllScenes={() => setPage("scenes")}
               />
@@ -1106,6 +1144,8 @@ export default function App() {
               ["↑ ↓ ← →", t("shortcuts.nudge")],
               ["B, B", t("shortcuts.blackout")],
               [t("shortcuts.duringBlackout"), t("shortcuts.restore")],
+              ["T", t("shortcuts.tapTempo")],
+              ["Shift + 1–9", t("shortcuts.flashSlot")],
             ].map(([key, text]) => (
               <div key={key}>
                 <kbd>{key}</kbd>
@@ -1187,6 +1227,10 @@ export default function App() {
 
       {modal === "recordScene" && (
         <RecordSceneModal key={show} state={state} onClose={() => setModal(null)} />
+      )}
+
+      {modal === "createChaser" && (
+        <ChaserBuilderModal key={show} state={state} onClose={() => setModal(null)} />
       )}
 
       {groupEditor && editorReady && (

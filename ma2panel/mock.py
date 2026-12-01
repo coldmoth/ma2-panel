@@ -63,6 +63,9 @@ class MockMA2:
         self.cue_triggers = {}
         self.cue_commands = {}
         self.playback_options = {}
+        self.speed_bpm = 120.0
+        self.chaser_execs: dict[str, dict] = {}
+        self.flash_active: dict[str, tuple[str, dict]] = {}
         self.off_times = {}
         self.transitions = {}
         self.clock = time.monotonic
@@ -141,9 +144,43 @@ class MockMA2:
             for fid, values in look.items():
                 if fid in output:
                     output[fid].update(copy.deepcopy(values))
+        for ex in list(self.running):
+            ch = self.chaser_execs.get(ex)
+            if not ch or not ch['steps']:
+                continue
+            steps = ch['steps']
+            beats = max(0.0, self.clock() - ch['started_at']) * self.speed_bpm / 60.0
+            n, frac = int(beats), beats % 1
+            def index(i):
+                direction = ch['direction']
+                if direction == 'backward': return (-i) % len(steps)
+                if direction == 'bounce' and len(steps) > 1:
+                    k = i % (2 * len(steps) - 2)
+                    return k if k < len(steps) else 2 * len(steps) - 2 - k
+                if direction == 'random': return ((i * 1103515245 + 12345) & 0x7fffffff) % len(steps)
+                return i % len(steps)
+            current, previous = steps[index(n)], steps[index(n - 1)]
+            fade = ch['step_fade'] / 100.0
+            for fid, vals in current.items():
+                if fid not in output: continue
+                for attr, value in vals.items():
+                    old = previous.get(fid, {}).get(attr, value)
+                    if fade and frac < fade and attr in ('dim', 'rgb', 'pan', 'tilt'):
+                        t = frac / fade
+                        value = ([a + (b-a)*t for a, b in zip(old, value)] if isinstance(value, list) and isinstance(old, list) else old + (value-old)*t)
+                    output[fid][attr] = copy.deepcopy(value)
         for fid, values in self.sim_programmer.items():
             if fid in output:
                 output[fid].update(copy.deepcopy(values))
+        for mode, look in self.flash_active.values():
+            if mode == 'flash':
+                for fid, values in output.items():
+                    if fid not in look: values['dim'] = 0
+            for fid, values in look.items():
+                if fid in output:
+                    dim = max(output[fid].get('dim', 0), values.get('dim', 0)) if mode == 'temp' else max(100, values.get('dim', 0))
+                    output[fid].update(copy.deepcopy(values))
+                    output[fid]['dim'] = dim
         if self.sim_fade:
             start, duration, before = self.sim_fade
             fraction = min(1, (time.monotonic() - start) / duration)
@@ -218,6 +255,8 @@ class MockMA2:
             self.sim_active.clear()
             self.sim_fade = None
         elif m := re.match(r'(?:Go|Goto Cue 1) Executor (\S+)', text):
+            if m[1] in self.chaser_execs:
+                return
             self.sim_active.pop(m[1], None)  # the most recently started look owns overlapping attributes
             self.sim_active[m[1]] = copy.deepcopy(self.sim_scenes.get(m[1], {}))
             self.sim_fade = (time.monotonic(), duration, before) if duration else None
@@ -401,6 +440,7 @@ class MockMA2:
             self.vars['PANELGM'] = f'"{m[1]} {self.grand_master:g}%"'
         if m := re.fullmatch(r'SpecialMaster 2\.1 At (\d+(?:\.\d+)?)', text):
             self.grand_master = float(m[1])
+            self.sim_master = self.grand_master
         if m := re.fullmatch(r'Masterfade (\d+(?:\.\d+)?) Executor (\d+\.\d+)', text):
             self.off_times[m[2]] = float(m[1])
         if m := re.fullmatch(r'Fixture (\d+(?: \+ \d+)*)', text):
@@ -416,12 +456,30 @@ class MockMA2:
             output = self.output()
             self.rows[m[1]] = 'New scene'
             self.cues[m[1]] = {1: {fid: copy.deepcopy(output.get(fid, {'dim': 0})) for fid in self.selection}}
-        if m := re.fullmatch(r'Copy Cue ([12]) Executor (\d+\.\d+) At Cue ([12]) Executor (\d+\.\d+)( /CueOnly)?( /Overwrite)?', text):
+        def chaser(ex):
+            return self.chaser_execs.setdefault(ex, {'steps': [], 'direction': 'forward', 'step_fade': 0.0, 'speed_master': '3.1', 'started_at': self.clock()})
+        if m := re.fullmatch(r'SpecialMaster 3\.\d+ At ([\d.]+)', text):
+            self.speed_bpm = float(m[1])
+        if m := re.fullmatch(r'Assign Executor (\d+\.\d+) /chaser=(on|off)', text, re.I):
+            self.playback_options.setdefault(m[1], {'Priority': 'Normal', 'SoftLTP': 'On'})['Chaser'] = m[2].capitalize()
+        if m := re.fullmatch(r'Assign Executor (\d+\.\d+) /speedmaster=speed(\d+)', text, re.I):
+            chaser(m[1])['speed_master'] = '3.' + m[2]
+        if m := re.fullmatch(r'StepFade ([\d.]+) Executor (\d+\.\d+)', text):
+            chaser(m[2])['step_fade'] = float(m[1])
+        if m := re.fullmatch(r'(Temp|Flash) (On|Off) Executor (\d+\.\d+)', text):
+            if m[2] == 'Off': self.flash_active.pop(m[3], None)
+            elif self.simulation is not None: self.flash_active[m[3]] = (m[1].lower(), copy.deepcopy(self.sim_scenes.get(m[3], {})))
+        if m := re.fullmatch(r'Copy Cue ([12]) Executor (\d+\.\d+) At Cue (\d+) Executor (\d+\.\d+)( /CueOnly)?( /Overwrite)?', text):
             if not m[5]:
                 return 'Copying Cue: Choose copy method :\r\n[1]: Copy\r\n 2 : Cancel\r\n 3 : CueOnly\r\n 4 : Status\r\n'
             if int(m[1]) not in self.cues.get(m[2], {}):
                 return 'Error: source cue missing\r\n[Channel]>'
             self.cues.setdefault(m[4], {})[int(m[3])] = copy.deepcopy(self.cues[m[2]][int(m[1])])
+            self.rows.setdefault(m[4], 'New chaser')
+            if self.simulation is not None:
+                steps = chaser(m[4])['steps']
+                while len(steps) < int(m[3]): steps.append({})
+                steps[int(m[3])-1] = copy.deepcopy(self.sim_scenes.get(m[2], {}))
         if m := re.fullmatch(r'Goto Cue 1 Executor (\d+\.\d+) Fade (\d+(?:\.\d+)?)', text):
             ex, seconds = m[1], float(m[2])
             origin = self.output(suppressed=False)
@@ -447,8 +505,11 @@ class MockMA2:
         if text == "Off Executor 0.1.1 Thru Fade 0":
             self.running.clear()
         elif m := re.match(r"(Go|Off) Executor (\S+)", text):
-            if m[1] == 'Go': self.running.add(m[2])
+            if m[1] == 'Go':
+                self.running.add(m[2])
+                if m[2] in self.chaser_execs: self.chaser_execs[m[2]]['started_at'] = self.clock()
             elif m[2] not in self.transitions: self.running.discard(m[2])
+            if m[1] == 'Off': self.flash_active.pop(m[2], None)
         if m := re.match(r"StoreLook Executor (\d+\.\d+)", text):
             self.rows[m[1]] = "New scene"
         if m := re.fullmatch(r'Label Executor (\d+\.\d+) "([^"\r\n]*)"', text):
@@ -499,8 +560,9 @@ class MockMA2:
                 key = lambda ex: tuple(map(int, ex.split(".")))
                 rows = [(e, n) for e, n in self.rows.items() if key(m[1]) <= key(e) <= key(m[2] or m[1])]
             def profile(e):
-                priority, soft = self.playback_options.get(e, ('LTP', 'On'))
-                return f" Priority={priority} SoftLTP={soft} Chaser=off" if m and not m[2] else ""
+                opts = self.playback_options.get(e, {})
+                if isinstance(opts, tuple): opts = dict(zip(('Priority', 'SoftLTP'), opts))
+                return f" Priority={opts.get('Priority', 'LTP')} SoftLTP={opts.get('SoftLTP', 'On')} Chaser={opts.get('Chaser', 'off')}" if m and not m[2] else ""
             return ("".join(f"  Executor {e}  {n}  Sequence 1  {'Running' if e in self.running else 'Off'}{profile(e)}\r\n"
                             for e, n in rows) or "No objects found\r\n") + "[Channel]>"
         return "OK\r\n[Channel]>"

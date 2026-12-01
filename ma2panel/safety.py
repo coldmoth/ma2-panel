@@ -20,6 +20,7 @@ DEFAULT_SAFETY = {
     "allowed_scenes": [],        # executors ("1.101") the panel may Go/Off in test/store; empty = none
     "store_execs": [],           # store mode only: executors the panel may write into
     "allow_master": False,       # Master 2.1 is a real fader on the console: off until checked
+    "allow_speed": False,
     "allow_page_change": False,  # Page N switches the console's executor page for everybody
     "allow_fixture_read": False,
     "allow_highlight": False,
@@ -155,6 +156,17 @@ def load_secret(folder: Path) -> str:
 
 
 DEFAULT_MASTER_CMD = "SpecialMaster 2.1 At {v}"
+DEFAULT_SPEED_MASTER = {"id": "3.1", "cmd": "SpecialMaster 3.1 At {bpm}"}
+
+
+def effective_speed_master(settings=None, cfg=None):
+    raw = (settings or {}).get("speed_master")
+    if raw is None:
+        raw = (cfg or {}).get("speed_master")
+    ident = raw.get("id") if isinstance(raw, dict) else None
+    if not isinstance(ident, str) or not re.fullmatch(r"3\.(?:[1-9]|1[0-5])", ident):
+        ident = "3.1"
+    return {"id": ident, "cmd": f"SpecialMaster {ident} At {{bpm}}"}
 LEGACY_MASTER_CMD = "Master 2.1 At {v}"
 
 
@@ -249,6 +261,9 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
             if is_probe_command(line):
                 return None
         # Privileged scene transaction forms are checked before full/extra regex.
+        chaser_copy = re.fullmatch(r'Copy Cue 1 Executor (\d+\.\d+) At Cue ([1-9]|1\d|2[0-4]) Executor (\d+\.\d+) /CueOnly', line)
+        if chaser_copy and (safety['mode'] == 'full' or safety['mode'] == 'store' and chaser_copy[3] in stores and chaser_copy[1] in (execs | stores)):
+            return None
         copy_cue = re.fullmatch(r'Copy Cue ([12]) Executor (\d+\.\d+) At Cue ([12]) Executor (\d+\.\d+) /CueOnly( /Overwrite)?', line)
         if re.search(r"/Overwrite\b", line, re.I) and not (copy_cue and copy_cue[1] == copy_cue[3] == '1'):
             return "перезапись запрещена: только commit подготовленного Cue 1"
@@ -259,6 +274,8 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
                 return None
             return "копирование Cue вне разрешённой области записи"
         if re.match(r'(?:blackout|specialmaster|masterfade)\b', low):
+            if m := re.fullmatch(r'SpecialMaster 3\.(?:[1-9]|1[0-5]) At (\d+(?:\.\d+)?)', line):
+                return None if 15 <= float(m[1]) <= 300 and (safety['mode'] == 'full' or safety.get('allow_speed') is True) else 'скорость запрещена или вне диапазона'
             if re.fullmatch(r'SpecialMaster 2\.1 At (?:100(?:\.0+)?|\d{1,2}(?:\.\d+)?)', line):
                 return None if safety['mode'] == 'full' or safety.get('allow_master') is True else 'общая яркость / затемнение требуют allow_master или режим full'
             if m := re.fullmatch(rf'Masterfade {NUM} Executor (\d+\.\d+)', line):
@@ -286,6 +303,12 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
                 if rdm_search.is_read_command(line):
                     return None if safety.get("allow_rdm") is True else "RDM заблокирован: allow_rdm"
             return None if safety.get("allow_fixture_read") is True and (line in export_extra or line in rdm_extra) else "Lua заблокирован: только чтение мостом при allow_fixture_read"
+        if m := re.fullmatch(r'(Temp|Flash) (On|Off) Executor (\d+\.\d+)', line):
+            return None if safety['mode'] == 'full' or m[3] in execs else 'Executor не разрешён'
+        if m := re.fullmatch(r'StepFade (\d+(?:\.\d+)?) Executor (\d+\.\d+)', line):
+            return None if 0 <= float(m[1]) <= 100 and (safety['mode'] == 'full' or m[2] in (execs | stores)) else 'StepFade запрещён'
+        if m := re.fullmatch(r'Assign Executor (\d+\.\d+) /(?:chaser=(?:on|off)|speedmaster=speed(?:[1-9]|1[0-5]))', line):
+            return None if safety['mode'] == 'full' or safety['mode'] == 'store' and m[1] in stores else 'Executor не разрешён для записи'
         if re.match(r"assign\b", low):  # patch: only the bridge's line for one confirmed plan, never in a free form
             if line in RDM_GLOBAL:  # the two exact lines, and nothing like them; the coordinator passes its own set anyway
                 return None if safety.get("allow_rdm") is True and line in rdm_extra else "RDM: глобальный On/Off отправляет только координатор поиска"

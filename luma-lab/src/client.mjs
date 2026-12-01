@@ -32,6 +32,9 @@ export class BridgeClient {
       error: null,
       feedback: null,
       master: null,
+      bpm: null,
+      speedMaster: "3.1",
+      flashing: [],
       simulation: {},
     };
     this.receipts = { values_meta: new Map(), running_meta: new Map() };
@@ -161,6 +164,7 @@ export class BridgeClient {
       dimSent: null,
       masterEvidence: {...this.state.masterEvidence, quality: this.state.masterEvidence.value == null ? "unknown" : "last"},
       master: this.state.master,
+      flashing: [],
       feedback: null,
       status: null,
     });
@@ -268,9 +272,13 @@ export class BridgeClient {
     ) {
       if (message.values_revision !== undefined)
         this.valuesRevision = message.values_revision;
-      for (const key of ["shown", "live", "master", "tracked", "values_meta"])
+      for (const key of ["shown", "live", "master", "tracked", "values_meta", "bpm"])
         if (key in message) patch[key] = message[key];
     }
+    if (typeof message.speed_master === "string" && message.speed_master)
+      patch.speedMaster = message.speed_master;
+    if (Array.isArray(message.flashing))
+      patch.flashing = message.flashing;
     for (const key of ["running", "running_meta"])
       if (message[key]) patch[key] = { ...(patch[key] ?? this.state[key]), ...message[key] };
     for (const key of ["values_meta", "running_meta"])
@@ -384,7 +392,7 @@ export class BridgeClient {
         this.publish({ error, feedback: null });
         p.reject(error);
       } else {
-        if (["plan_editing", "edit_begin", "edit_end", "highlight_ping"].includes(p.a)) {
+        if (["plan_editing", "edit_begin", "edit_end", "highlight_ping", "scene_flash_ping"].includes(p.a)) {
           p.resolve(message);
           return;
         }
@@ -433,6 +441,7 @@ export class BridgeClient {
         this.socket.send(JSON.stringify(request));
         const keys = {dim:["dim"],color:["rgb"],aim:["pan","tilt"],jog:["pan","tilt"],zoom:["zoom"],focus:["focus"],strobe:["strobe"]}[action.a];
         if (action.a === "master") this.publish({masterEvidence:{value:action.v,quality:"pending"}});
+        if (action.a === "bpm_set" && typeof action.bpm === "number") this.publish({bpm: action.bpm});
         if (keys) {
           const history = this.staleHistory(false);
           for (const id of this.state.selected) for (const key of keys) {

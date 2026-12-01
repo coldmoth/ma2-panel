@@ -3,11 +3,12 @@ import json
 import math
 import re
 
-SIMPLE = {"scene_go", "scene_off", "blackout", "master", "page_go", "halt", "resume"}
+SIMPLE = {"scene_go", "scene_off", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "blackout", "master", "page_go", "halt", "resume"}
 FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear", "programmer_clear", "store_scene", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save",
         "nudge", "jog", "aim", "move_start", "move", "zoom", "focus", "strobe", "preset_save", "preset_go", "preset_delete",
         "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
         "truss_save", "truss_delete",
+        "bpm_set", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "scene_kind_set", "chaser_create", "chaser_update",
         "group_save", "group_delete", "beam_home", "beam_invert", "scene_create", "scenes_import", "page_save",
         "scene_rename", "scene_delete", "hall_save", "fixture_flag", "ma2_read", "ma2_import",
         "ma2_group_go", "ma2_preset_go", "group_store_ma2", "plan_copy", "dmx_map", "undo",
@@ -17,24 +18,25 @@ SLIDERS = {"master", "dim", "color", "move", "jog", "zoom", "focus", "strobe", "
 # Lines built from the plan's fixture and executor numbers: refused while the desk has another show open.
 # Blackout, Master, page change and Stop stay available.
 PLAN_WRITES = (SLIDERS - {"master"}) | {"select_group", "select_fixtures", "store_scene", "nudge", "aim", "move_start", "preset_go",
-                                        "focus_marker_go", "scene_go", "scene_off", "scene_create", "scene_rename", "page_save",
+                                        "focus_marker_go", "scene_go", "scene_off", "scene_flash_start", "scene_flash_stop",
+                                        "scene_create", "chaser_create", "chaser_update", "scene_rename", "page_save",
                                         "ma2_group_go", "ma2_preset_go", "group_store_ma2"}
 
 
 # Status describes admission by action. Payload, target and per-line validation still run at execution.
-LINK_REQUIRED = PLAN_WRITES | {"master", "blackout", "page_go", "clear", "programmer_clear", "patch_apply", "rdm_identify", "show_save", "show_load", "undo"}
+LINK_REQUIRED = PLAN_WRITES | {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear", "patch_apply", "rdm_identify", "show_save", "show_load", "undo"}
 READINESS_ACTIONS = {
     "view": {"show_status", "shows_list"},
-    "plan": {"group_save", "group_delete", "layout_save", "hall_save", "fixture_flag", "scene_fade",
+    "plan": {"group_save", "group_delete", "layout_save", "hall_save", "fixture_flag", "scene_fade", "scene_kind_set",
              "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete",
              "focus_marker_calibrate", "focus_marker_predict",
              "truss_save", "truss_delete",
              "show_bind", "show_open_plan", "plan_copy", "plan_editing",
              "edit_begin", "edit_end", "fixtures_fetch", "scenes_import", "scene_delete"},
-    "light": PLAN_WRITES | {"scene_slot_find", "highlight"},
-    "general": {"master", "blackout", "page_go", "clear", "programmer_clear"},
+    "light": PLAN_WRITES | {"scene_slot_find", "scene_flash_ping", "highlight"},
+    "general": {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear"},
     "recovery": {"halt", "resume", "link_connect", "link_drop", "show_identify", "highlight_off",
-                 "highlight_ping", "rdm_stop", "rdm_check", "scene_slot_cancel", "undo", "blackout_clear"},
+                 "highlight_ping", "scene_flash_stop", "rdm_stop", "rdm_check", "scene_slot_cancel", "undo", "blackout_clear"},
 }
 
 
@@ -377,9 +379,24 @@ def build(action: dict, cfg: dict) -> list[str]:
     if a in ("halt", "resume", "clear", "programmer_clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_save", "move_start", "move", "preset_save", "preset_go",
              "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
              "truss_save", "truss_delete",
+             "scene_flash_ping", "scene_kind_set", "chaser_create", "chaser_update",
              "group_save", "group_delete", "beam_home", "beam_invert",
              "scene_create", "scenes_import", "page_save", "scene_rename", "scene_delete", "hall_save", "fixture_flag", "plan_copy"):
         return []
+    if a == "bpm_set":
+        bpm = action.get("bpm")
+        if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or not math.isfinite(bpm) or not 15 <= bpm <= 300:
+            raise ActionError("bpm: нужно число 15-300")
+        sm = cfg.get("speed_master") or {"cmd": "SpecialMaster 3.1 At {bpm}"}
+        return [sm["cmd"].format(bpm=f"{round(bpm, 1):g}")]
+    if a in ("scene_flash_start", "scene_flash_stop"):
+        scene = find(cfg["scenes"], action.get("id"))
+        mode = action.get("mode") or scene.get("flash_mode") or "temp"
+        if mode not in ("temp", "flash"):
+            raise ActionError("flash mode: нужен temp или flash")
+        verb = "Flash" if mode == "flash" else "Temp"
+        edge = "On" if a == "scene_flash_start" else "Off"
+        return [f"{verb} {edge} Executor {scene['exec']}"]
     if a == "page_go":
         return [f"Page {page_number(action)}"]
     if a in ("scene_go", "scene_off", "store_scene"):

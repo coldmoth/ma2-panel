@@ -8,7 +8,7 @@ import time
 from xml.etree import ElementTree as ET
 
 
-FLAGS = ('allow_master', 'allow_page_change', 'allow_fixture_read', 'allow_highlight',
+FLAGS = ('allow_master', 'allow_speed', 'allow_page_change', 'allow_fixture_read', 'allow_highlight',
          'allow_show_load', 'allow_show_save', 'allow_group_store', 'allow_patch', 'allow_rdm')
 TYPES = {1: ('1 Demo Head', 12), 2: ('2 Demo RGB', 8), 3: ('3 Demo Dimmer', 1)}
 

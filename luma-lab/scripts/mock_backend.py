@@ -55,13 +55,49 @@ def main():
         config_path.write_text(json.dumps(cfg_existing, ensure_ascii=False, indent=2))
     readback = os.environ.get('LUMA_MOCK_READBACK', '1') == '1'
     settings=json.loads(settings_path.read_text());settings.update(bind='127.0.0.1',port=ports[0],simple_port=ports[1])
+    settings.setdefault('safety', {})['allow_speed'] = True
     settings['dmx_seconds'] = 1 if readback else 0
+    cfg_live = json.loads(config_path.read_text())
+    cfg_changed = False
     if readback:
         settings.setdefault('safety', {})['allow_layout_import'] = True
-        cfg_live = json.loads(config_path.read_text())
         for f in cfg_live.get('fixtures', []):
             if f.get('channels') and f.get('footprint', 0) < f['channels']:
                 f['footprint'] = f['channels']
+                cfg_changed = True
+    scenes_live = cfg_live.setdefault('scenes', [])
+    if not any(sc.get('kind') == 'chaser' for sc in scenes_live):
+        scenes_live.append({
+            'id': 'chaser-demo-1',
+            'identity': 'c1a2b3c4d5e6f708192a3b4c5d6e7f01',
+            'exec': '1.107',
+            'label': 'Волна баров',
+            'kind': 'chaser',
+            'flash_mode': 'temp',
+            'chaser': {
+                'steps': [
+                    {'scene_id': 'step1', 'exec': '1.101', 'label': 'Янтарь'},
+                    {'scene_id': 'step2', 'exec': '1.102', 'label': 'Синий'},
+                    {'scene_id': 'step3', 'exec': '1.103', 'label': 'Фиолет'},
+                    {'scene_id': 'step4', 'exec': '1.104', 'label': 'Бирюза'},
+                ],
+                'direction': 'forward',
+                'step_fade': 25,
+                'speed_master': '3.1',
+            },
+        })
+        cfg_changed = True
+    if not any(sc.get('kind') == 'flash' for sc in scenes_live):
+        scenes_live.append({
+            'id': 'flash-demo-1',
+            'identity': 'f1a2b3c4d5e6f708192a3b4c5d6e7f02',
+            'exec': '1.108',
+            'label': 'Блайндер',
+            'kind': 'flash',
+            'flash_mode': 'flash',
+        })
+        cfg_changed = True
+    if cfg_changed:
         config_path.write_text(json.dumps(cfg_live, ensure_ascii=False, indent=2))
     settings_path.write_text(json.dumps(settings,ensure_ascii=False,indent=2))
     allowed=set();sys.addaudithook(network_guard(allowed))
@@ -80,10 +116,38 @@ def main():
         palettes=[[[100,58,20],[100,80,42]],[[16,28,100],[56,46,100]],[[55,30,100],[100,20,58]],
                   [[100,86,64],[100,96,82]],[[100,8,24],[100,35,46]],[[5,50,62],[22,26,60]]]
         for index,scene in enumerate(cfg['scenes']):
-            for fid,values in mock.sim_scenes[scene['exec']].items():
-                values.update(rgb=palettes[index%6][fid%2],dim=65 if fid<=14 else 38,zoom=35,tilt=60)
+            if scene.get('kind') == 'flash':
+                for fid,values in mock.sim_scenes[scene['exec']].items():
+                    values.update(rgb=[100,96,86],dim=100 if fid>=9 else 75,zoom=60,tilt=58)
+            else:
+                for fid,values in mock.sim_scenes[scene['exec']].items():
+                    values.update(rgb=palettes[index%6][fid%2],dim=65 if fid<=14 else 38,zoom=35,tilt=60)
         mock.sim_active={ex:mock.sim_scenes[ex] for ex in mock.running if ex in mock.sim_scenes}
         mock.cues={s['exec']:{1:{}} for s in cfg['scenes']}
+        wave_colors=[[100,45,10],[10,45,100],[78,18,100],[10,95,82]]
+        for scene in cfg['scenes']:
+            if scene.get('kind') == 'chaser':
+                ex = scene['exec']
+                mock.playback_options[ex] = {'Priority': 'Normal', 'SoftLTP': 'On', 'Chaser': 'On'}
+                ch_steps = []
+                for step_i, col in enumerate(wave_colors):
+                    step_look = {}
+                    for f in cfg['fixtures']:
+                        fid = f['id']
+                        in_wave = (fid <= 8 and (fid - 1) % 4 == step_i) or (9 <= fid <= 14 and (fid - 9) % 4 == step_i)
+                        if in_wave:
+                            step_look[fid] = {'dim': 100, 'rgb': list(col), 'pan': 40 + step_i * 7, 'tilt': 62, 'zoom': 40, 'focus': 0, 'strobe': 0}
+                        elif fid <= 14:
+                            step_look[fid] = {'dim': 14, 'rgb': list(col), 'pan': 50, 'tilt': 58, 'zoom': 35, 'focus': 0, 'strobe': 0}
+                    ch_steps.append(step_look)
+                ch_cfg = scene.get('chaser') or {}
+                mock.chaser_execs[ex] = {
+                    'steps': ch_steps,
+                    'direction': ch_cfg.get('direction', 'forward'),
+                    'step_fade': float(ch_cfg.get('step_fade', 25)),
+                    'speed_master': ch_cfg.get('speed_master', '3.1'),
+                    'started_at': mock.clock(),
+                }
         if readback:
             type_list_path = RUNTIME / 'tests' / 'list_fixturetype_3.9.60.txt'
             orig_answer = mock._answer

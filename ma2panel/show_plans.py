@@ -108,6 +108,12 @@ def validate_auto_plan(data, prepared):
         require(string_fields(group, ("label",)), "groups.label")
     for scene in rows("scenes", "id", named):
         require(string_fields(scene, ("label",)), "scenes.label")
+        if scene.get("kind") is not None:
+            require(scene["kind"] in ("scene", "chaser", "flash"), "scenes.kind")
+        if scene.get("flash_mode") is not None:
+            require(scene["flash_mode"] in ("temp", "flash"), "scenes.flash_mode")
+        if scene.get("chaser") is not None:
+            require(isinstance(scene["chaser"], dict), "scenes.chaser")
     for preset in rows("presets", "id", named):
         require(isinstance(preset.get("pos"), dict), "presets.pos")
     if data.get("focus_markers") is not None:

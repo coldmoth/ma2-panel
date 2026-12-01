@@ -13,7 +13,7 @@ FIXTURES = {n: set(RANGES) if n <= 40 else {'dimmer', *COLORS} if n <= 56 else {
             for n in range(1, 61)}
 GROUPS = {1: ('Фронт MA2', [1, 2]), 2: ('Контровой MA2', [55, 56])}
 READ_ONLY = re.compile(r'(?:login "[^"\r\n]*" "[^"\r\n]*"|ListVar|List (?:Executor|Group|Preset|FixtureType|Fixture|Page|Show)(?: [\d.]+(?: Thru [\d.]+)?)?|Export (?:Fixture|FixtureType|Group|Preset|Page|Executor) [\d.]+(?: Thru [\d.]+)? "[^"\r\n]+")\Z')
-MUTATING = re.compile(r'(?:Fixture \d+(?: \+ \d+)*|Group \d+|ClearAll|Fixture Thru At 0|Master \S+ At [\d.]+|(?:Go|Goto Cue 1|Off|StoreLook) Executor \S+(?: .*)?|Label (?:Executor|Page) .+)(?: Fade [\d.]+)?\Z')
+MUTATING = re.compile(r'(?:Fixture \d+(?: \+ \d+)*|Group \d+|ClearAll|Fixture Thru At 0|Master \S+ At [\d.]+|(?:Go|Goto Cue 1|Off|StoreLook|Temp On|Temp Off|Flash On|Flash Off) Executor \S+(?: .*)?|Label (?:Executor|Page) .+)(?: Fade [\d.]+)?\Z')
 
 
 # Exact read-only Lua protocol templates; arbitrary Lua remains rejected.
@@ -34,7 +34,14 @@ GRAND_PROBE = re.compile(
     r"local v=h and gma\.show\.property\.get\(h,'value'\); "
     r"gma\.cmd\(\('SetVar %sPANELGM = %q'\):format\(string\.char\(36\),'[0-9a-f]{16} '\.\.tostring\(v\)\)\)\""
 )
-SCENE_WRITE = re.compile(r'(?:(?:Store Executor \d+\.\d+ Cue 1 /Source=Output /Use=Allforselected)|(?:Assign Cue 1 Executor \d+\.\d+ /Trig=Go)|(?:Masterfade (?:\d+(?:\.\d+)?) Executor \d+\.\d+))\Z')
+SCENE_WRITE = re.compile(
+    r'(?:(?:Store Executor \d+\.\d+ Cue 1 /Source=Output /Use=Allforselected)'
+    r'|(?:Assign Cue 1 Executor \d+\.\d+ /Trig=Go)'
+    r'|(?:Masterfade (?:\d+(?:\.\d+)?) Executor \d+\.\d+)'
+    r'|(?:Copy Cue 1 Executor \d+\.\d+ At Cue (?:[1-9]|1\d|2[0-4]) Executor \d+\.\d+ /CueOnly)'
+    r'|(?:Assign Executor \d+\.\d+ /(?:chaser=(?:on|off)|speedmaster=speed(?:[1-9]|1[0-5])))'
+    r'|(?:StepFade (?:\d+(?:\.\d+)?) Executor \d+\.\d+))\Z'
+)
 
 
 def is_read_only(command):
@@ -60,6 +67,9 @@ def validate(command, selection):
     grand = re.fullmatch(r'SpecialMaster 2\.1 At (\d+(?:\.\d+)?)', command)
     if grand:
         return None if 0 <= float(grand[1]) <= 100 else 'Value outside console range'
+    speed = re.fullmatch(r'SpecialMaster 3\.(?:[1-9]|1[0-5]) At (\d+(?:\.\d+)?)', command)
+    if speed:
+        return None if 15 <= float(speed[1]) <= 300 else 'Value outside console range'
     if is_read_only(command) or SCENE_WRITE.fullmatch(command) or MUTATING.fullmatch(command):
         return None
     return 'Unknown console command'

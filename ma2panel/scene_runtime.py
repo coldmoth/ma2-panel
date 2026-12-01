@@ -112,6 +112,34 @@ async def confirm_manual_scene(send, ex):
         raise ActionError('не подтверждена одиночная ручная Cue 1 с LTP/Soft LTP без Cmd: запуск отменён')
 
 
+async def confirm_chaser_scene(send, ex):
+    profile = await send(f'List Executor {ex}')
+    lines = [re.sub(r'^(?:\s*\[[^\]]*\]>\s*)+', '', line) for line in profile.splitlines()]
+    rows = [line for line in lines if re.match(rf'^\s*(?:Exec|Executor)\s+{re.escape(ex)}\s', line)]
+    fields = re.findall(r'(?:^|\s)(Priority|SoftLTP|Chaser)=([^\s]+)', rows[0]) if len(rows) == 1 else []
+    if len(rows) == 1 and not fields and '=' not in rows[0]:
+        fields = _parse_tabular_exec_options(lines, rows[0])
+    options = dict(fields)
+    if len(fields) != 3 or len(options) != 3 or options.get('Chaser', '').lower() not in ('on', 'yes'):
+        raise ActionError('не подтверждён Chaser: запуск отменён')
+
+
+async def create_chaser(send, dest, label, source_execs, *, speed_master='3.1', step_fade=0):
+    if (not 2 <= len(source_execs) <= 24 or not isinstance(speed_master, str)
+            or not re.fullmatch(r'3\.(?:[1-9]|1[0-5])', speed_master)
+            or isinstance(step_fade, bool) or not isinstance(step_fade, (int, float))
+            or not 0 <= step_fade <= 100):
+        raise ActionError('неверные параметры Chaser')
+    for idx, src_ex in enumerate(source_execs, start=1):
+        await send(f'Copy Cue 1 Executor {src_ex} At Cue {idx} Executor {dest} /CueOnly')
+    await send(f'Assign Executor {dest} /chaser=on')
+    await send(f'Assign Executor {dest} /speedmaster=speed{int(speed_master.split(".")[1])}')
+    if step_fade > 0:
+        await send(f'StepFade {step_fade:g} Executor {dest}')
+    await send(f'Label Executor {dest} "{label}"')
+    await confirm_chaser_scene(send, dest)
+
+
 def transition_lines(action, cfg, allowed, owned=()):
     target = find(cfg['scenes'], action['id'])['exec']
     fade_suffix(action, cfg)  # finite, bounded validation, independent of a custom fade_fmt

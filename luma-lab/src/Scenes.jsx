@@ -5,10 +5,14 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Popover } from "@astryxdesign/core/Popover";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Action, Range, Empty, Modal } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { bridge } from "./client.mjs";
 import { sceneActive } from "./model.mjs";
+import { ChaserBuilderModal, useFlashHold } from "./ChaserBuilderModal.jsx";
+export { ChaserBuilderModal };
 const colors = [
   ["#f6b76c", "#ac5779"],
   ["#4c83ff", "#7966ed"],
@@ -171,12 +175,91 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
     </div>
   );
 }
-export function SceneCards({ state, slots, full = false }) {
+function SceneCardSettings({ scene, disabled }) {
+  const { t } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const kind = scene.kind || "scene";
+  const flashMode = scene.flash_mode || "temp";
+  const kindBlock = bridge.blockReason("scene_kind_set");
+
+  async function updateKind(patch) {
+    try {
+      await bridge.action({ a: "scene_kind_set", id: scene.id, ...patch });
+    } catch (e) {
+      bridge.report(e);
+    }
+  }
+
+  return (
+    <Popover
+      isOpen={open}
+      onOpenChange={setOpen}
+      placement="below"
+      alignment="end"
+      presentation="popover"
+      padding={3}
+      width={236}
+      label={t("scenes.cardSettings")}
+      className="scene-settings-popover"
+      content={
+        open ? (
+          <div className="scene-settings-menu">
+            <div className="scene-settings-row">
+              <span>{t("scenes.cardSettings")}</span>
+              <SegmentedControl
+                value={kind}
+                onChange={(next) => updateKind({ kind: next })}
+                label={t("scenes.cardSettings")}
+                layout="fill"
+                size="sm"
+                isDisabled={disabled || !!kindBlock}
+              >
+                <SegmentedControlItem value="scene" label={t("scenes.kindScene")} />
+                <SegmentedControlItem value="flash" label="Flash" />
+                <SegmentedControlItem value="chaser" label={t("scenes.kindChaser")} />
+              </SegmentedControl>
+            </div>
+            <div className="scene-settings-row">
+              <span>{t("scenes.flashModeLabel")}</span>
+              <SegmentedControl
+                value={flashMode}
+                onChange={(next) => updateKind({ flash_mode: next })}
+                label={t("scenes.flashModeLabel")}
+                layout="fill"
+                size="sm"
+                isDisabled={disabled || !!kindBlock}
+              >
+                <SegmentedControlItem value="temp" label={t("scenes.flashModeTemp")} />
+                <SegmentedControlItem value="flash" label={t("scenes.flashModeFlash")} />
+              </SegmentedControl>
+            </div>
+          </div>
+        ) : null
+      }
+    >
+      <button
+        type="button"
+        className="scene-card-gear"
+        disabled={disabled || !!kindBlock}
+        title={errorMessage(kindBlock, t) ?? t("scenes.cardSettings")}
+        aria-label={t("scenes.cardSettings")}
+        aria-expanded={open}
+      >
+        <Icon name="more" size={13} />
+      </button>
+    </Popover>
+  );
+}
+
+export function SceneCards({ state, slots, full = false, filter = "all" }) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
   const { stopping } = useSceneTransitions(state);
+  const { startFlash, stopFlash, isFlashing } = useFlashHold(state);
   const goBlock = bridge.blockReason("scene_go"),
-    offBlock = bridge.blockReason("scene_off");
+    offBlock = bridge.blockReason("scene_off"),
+    flashBlock = bridge.blockReason("scene_flash_start"),
+    chaserUpdateBlock = bridge.blockReason("chaser_update");
   async function run(a, scene) {
     if (a === "scene_off") {
       if (stopping.has(scene.id)) return;
@@ -201,8 +284,19 @@ export function SceneCards({ state, slots, full = false }) {
       setPending(null);
     }
   }
-  const scenes = state.config?.scenes || [];
-  if (!scenes.length)
+  async function updateChaser(scene, patch) {
+    try {
+      await bridge.action({ a: "chaser_update", id: scene.id, ...patch });
+    } catch (e) {
+      bridge.report(e);
+    }
+  }
+  const allScenes = state.config?.scenes || [];
+  const scenes =
+    filter === "all"
+      ? allScenes
+      : allScenes.filter((sc) => (sc.kind || "scene") === filter);
+  if (!allScenes.length)
     return (
       <Empty title={t("scenes.empty")}>
         {t("scenes.emptyHint")}
@@ -210,19 +304,110 @@ export function SceneCards({ state, slots, full = false }) {
     );
   return (
     <div className={`scene-grid ${full ? "full" : ""}`}>
-      {scenes.map((scene, i) => {
+      {scenes.map((scene) => {
+        const i = allScenes.indexOf(scene);
+        const kind = scene.kind || "scene";
+        const flashMode = scene.flash_mode || "temp";
         const active = sceneActive(state, scene.id),
-          palette = colors[i % colors.length],
+          flashing = isFlashing(scene.id),
+          palette =
+            kind === "flash"
+              ? ["#ffb84d", "#ff6b35"]
+              : kind === "chaser"
+                ? ["#38d6c4", "#7b61ff"]
+                : colors[i % colors.length],
           slot = slots.indexOf(scene.id) + 1,
           label = scene.label || t("scenes.unnamed", { index: i + 1 }),
           isStopping = stopping.has(scene.id);
+        const stepCount = scene.chaser?.steps?.length || 0;
+        const chaserDir = scene.chaser?.direction || "forward";
+        const chaserFade = Number(scene.chaser?.step_fade ?? 0);
+
+        if (kind === "flash") {
+          return (
+            <Card
+              key={scene.id}
+              data-scene-kind="flash"
+              data-scene-id={scene.id}
+              className={`scene-card is-flash ${flashing ? "active is-flashing" : ""}`}
+              style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
+            >
+              <button
+                type="button"
+                className="scene-launch scene-flash-pad"
+                disabled={!!flashBlock}
+                aria-pressed={flashing}
+                aria-label={`${label} · ${t("scenes.flashHold")}`}
+                title={
+                  errorMessage(flashBlock, t) ??
+                  t("scenes.flashBtnTitle", {
+                    mode: t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp"),
+                    name: label,
+                  })
+                }
+                onPointerDown={(e) => {
+                  if (e.button !== 0 && e.pointerType === "mouse") return;
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  startFlash(scene, flashMode);
+                }}
+                onPointerUp={() => stopFlash(scene.id)}
+                onPointerCancel={() => stopFlash(scene.id)}
+                onLostPointerCapture={() => stopFlash(scene.id)}
+                onKeyDown={(e) => {
+                  if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+                    e.preventDefault();
+                    startFlash(scene, flashMode);
+                  }
+                }}
+                onKeyUp={(e) => {
+                  if (e.key === " " || e.key === "Enter") {
+                    e.preventDefault();
+                    stopFlash(scene.id);
+                  }
+                }}
+              >
+                <div className="scene-art scene-art-flash">
+                  <div className={`scene-flash-glyph ${flashing ? "active" : ""}`}>
+                    <Icon name="zap" size={28} />
+                  </div>
+                  {slot > 0 && (
+                    <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>
+                      {slot}
+                    </kbd>
+                  )}
+                  <span className="scene-kind-chip flash">
+                    {t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}
+                  </span>
+                </div>
+                <div className="scene-info">
+                  <div className="scene-title-row">
+                    <b>{label}</b>
+                  </div>
+                  <span>
+                    <i className={flashing ? "active-dot flash-dot" : "inactive-dot"} />
+                    {flashing ? t("scenes.flashHolding") : t("scenes.flashHold")}
+                  </span>
+                </div>
+              </button>
+              <div className={`scene-detail ${!full ? "compact" : ""} ${flashing ? "is-live" : ""}`}>
+                <span className="scene-detail-meta">Executor {scene.exec}</span>
+                {full && <SceneCardSettings scene={scene} disabled={false} />}
+              </div>
+            </Card>
+          );
+        }
+
         return (
           <Card
             key={scene.id}
-            className={`scene-card ${active === true ? "active" : ""}`}
+            data-scene-kind={kind}
+            data-scene-id={scene.id}
+            className={`scene-card ${kind === "chaser" ? "is-chaser" : ""} ${active === true ? "active" : ""} ${flashing ? "is-flashing" : ""}`}
             style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
           >
             <button
+              type="button"
               className="scene-launch"
               disabled={!!goBlock || pending !== null}
               aria-label={t("scenes.play", { name: label })}
@@ -268,8 +453,14 @@ export function SceneCards({ state, slots, full = false }) {
                   ))}
                 </svg>
                 {slot > 0 && <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
+                {kind === "chaser" && (
+                  <span className="scene-kind-chip chaser">
+                    <Icon name="repeat" size={11} />
+                    <span>{stepCount > 0 ? t("scenes.chaserStepsCount", { count: stepCount }) : t("scenes.kindChaser")}</span>
+                  </span>
+                )}
                 <span className="scene-play">
-                  <Icon name="play" size={14} />
+                  <Icon name={kind === "chaser" ? "repeat" : "play"} size={14} />
                 </span>
               </div>
               <div className="scene-info">
@@ -282,20 +473,49 @@ export function SceneCards({ state, slots, full = false }) {
                   )}
                 </div>
                 <span>
-                  <i className={active === true ? "active-dot" : active === false ? "inactive-dot" : "unknown-dot"} />
-                  {isStopping
-                    ? t("scenes.stopping")
-                    : pending === scene.id
-                      ? t("scenes.pending")
-                      : active === true
-                        ? t("scenes.active")
-                        : active === false
-                          ? t("scenes.inactive")
-                          : t("scenes.unknown")}
+                  <i className={flashing ? "active-dot flash-dot" : active === true ? "active-dot" : active === false ? "inactive-dot" : "unknown-dot"} />
+                  {flashing
+                    ? t("scenes.flashHolding")
+                    : isStopping
+                      ? t("scenes.stopping")
+                      : pending === scene.id
+                        ? t("scenes.pending")
+                        : active === true
+                          ? t("scenes.active")
+                          : active === false
+                            ? t("scenes.inactive")
+                            : t("scenes.unknown")}
                 </span>
               </div>
             </button>
-            <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping ? "is-live" : ""}`}>
+            {full && kind === "chaser" && (
+              <div className="scene-chaser-controls">
+                <SegmentedControl
+                  value={chaserDir}
+                  onChange={(next) => updateChaser(scene, { direction: next })}
+                  label={t("scenes.chaserDirection")}
+                  layout="fill"
+                  size="sm"
+                  isDisabled={!!chaserUpdateBlock}
+                >
+                  <SegmentedControlItem value="forward" label="→" />
+                  <SegmentedControlItem value="backward" label="←" />
+                  <SegmentedControlItem value="bounce" label="⇄" />
+                  <SegmentedControlItem value="random" label="⚡" />
+                </SegmentedControl>
+                <Range
+                  label={t("scenes.chaserStepFade")}
+                  value={chaserFade}
+                  min={0}
+                  max={100}
+                  step={5}
+                  suffix="%"
+                  disabled={!!chaserUpdateBlock}
+                  onCommit={(val) => updateChaser(scene, { step_fade: val })}
+                />
+              </div>
+            )}
+            <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
               <span className="scene-detail-meta">
                 {full
                   ? `Executor ${scene.exec}`
@@ -303,19 +523,59 @@ export function SceneCards({ state, slots, full = false }) {
                     ? t("scenes.onAir")
                     : scene.exec}
               </span>
-              <button
-                type="button"
-                className={`scene-stop-btn ${active === true || isStopping ? "is-live" : "is-idle"} ${!full && active !== true && !isStopping ? "is-ghost-slot" : ""}`}
-                tabIndex={!full && active !== true && !isStopping ? -1 : undefined}
-                aria-hidden={!full && active !== true && !isStopping ? true : undefined}
-                disabled={!!offBlock || isStopping || pending !== null || (!full && active !== true && !isStopping)}
-                title={errorMessage(offBlock, t) ?? t("scenes.stopName", { name: label })}
-                aria-label={t("scenes.stopName", { name: label })}
-                onClick={() => run("scene_off", scene)}
-              >
-                <Icon name="stop" size={9} />
-                <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
-              </button>
+              <div className="scene-detail-actions">
+                <button
+                  type="button"
+                  className={`scene-flash-bolt ${flashing ? "active" : ""}`}
+                  data-scene-flash={scene.id}
+                  disabled={!!flashBlock}
+                  aria-pressed={flashing}
+                  title={
+                    errorMessage(flashBlock, t) ??
+                    t("scenes.flashBtnTitle", {
+                      mode: t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp"),
+                      name: label,
+                    })
+                  }
+                  aria-label={t("scenes.flashBtnTitle", {
+                    mode: t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp"),
+                    name: label,
+                  })}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 && e.pointerType === "mouse") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    startFlash(scene, flashMode);
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    stopFlash(scene.id);
+                  }}
+                  onPointerCancel={(e) => {
+                    e.stopPropagation();
+                    stopFlash(scene.id);
+                  }}
+                  onLostPointerCapture={() => stopFlash(scene.id)}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Icon name="zap" size={12} />
+                </button>
+                <button
+                  type="button"
+                  className={`scene-stop-btn ${active === true || isStopping ? "is-live" : "is-idle"} ${!full && active !== true && !isStopping ? "is-ghost-slot" : ""}`}
+                  tabIndex={!full && active !== true && !isStopping ? -1 : undefined}
+                  aria-hidden={!full && active !== true && !isStopping ? true : undefined}
+                  disabled={!!offBlock || isStopping || pending !== null || (!full && active !== true && !isStopping)}
+                  title={errorMessage(offBlock, t) ?? t("scenes.stopName", { name: label })}
+                  aria-label={t("scenes.stopName", { name: label })}
+                  onClick={() => run("scene_off", scene)}
+                >
+                  <Icon name="stop" size={9} />
+                  <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
+                </button>
+                {full && <SceneCardSettings scene={scene} disabled={pending !== null} />}
+              </div>
             </div>
           </Card>
         );
@@ -329,6 +589,7 @@ export function HallScenesPanel({
   slots = [],
   compact = false,
   onRecord,
+  onCreateChaser,
   onShortcuts,
   onAllScenes,
   inert = false,
@@ -336,8 +597,10 @@ export function HallScenesPanel({
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
   const { stopping, launching } = useSceneTransitions(state);
+  const { startFlash, stopFlash, isFlashing } = useFlashHold(state);
   const goBlock = bridge.blockReason("scene_go");
   const offBlock = bridge.blockReason("scene_off");
+  const flashBlock = bridge.blockReason("scene_flash_start");
   const scenes = state.config?.scenes || [];
 
   const liveScenes = scenes.filter(
@@ -457,67 +720,191 @@ export function HallScenesPanel({
       ) : (
         <div className={`hall-scenes-grid ${compact ? "compact" : "side"}`}>
           {scenes.map((scene, i) => {
+            const kind = scene.kind || "scene";
+            const flashMode = scene.flash_mode || "temp";
             const active = sceneActive(state, scene.id);
             const isLive = active === true;
+            const flashing = isFlashing(scene.id);
             const isStopping = stopping.has(scene.id);
             const isPending = pending === scene.id;
-            const palette = colors[i % colors.length];
+            const palette =
+              kind === "flash"
+                ? ["#ffb84d", "#ff6b35"]
+                : kind === "chaser"
+                  ? ["#38d6c4", "#7b61ff"]
+                  : colors[i % colors.length];
             const slot = slots.indexOf(scene.id) + 1;
             const label = scene.label || t("scenes.unnamed", { index: i + 1 });
+
+            if (kind === "flash") {
+              return (
+                <button
+                  key={scene.id}
+                  type="button"
+                  data-hall-scene={scene.id}
+                  data-scene-kind="flash"
+                  className={`hall-scene-tile is-flash ${flashing ? "active is-flashing" : ""}`}
+                  style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
+                  disabled={Boolean(flashBlock)}
+                  aria-pressed={flashing}
+                  aria-label={`${label} · ${t("scenes.flashHold")}`}
+                  title={
+                    errorMessage(flashBlock, t) ??
+                    t("scenes.flashBtnTitle", {
+                      mode: t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp"),
+                      name: label,
+                    })
+                  }
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 && e.pointerType === "mouse") return;
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    startFlash(scene, flashMode);
+                  }}
+                  onPointerUp={() => stopFlash(scene.id)}
+                  onPointerCancel={() => stopFlash(scene.id)}
+                  onLostPointerCapture={() => stopFlash(scene.id)}
+                  onKeyDown={(e) => {
+                    if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+                      e.preventDefault();
+                      startFlash(scene, flashMode);
+                    }
+                  }}
+                  onKeyUp={(e) => {
+                    if (e.key === " " || e.key === "Enter") {
+                      e.preventDefault();
+                      stopFlash(scene.id);
+                    }
+                  }}
+                >
+                  <div className="hall-scene-tile-top">
+                    <Icon name="zap" size={13} className="hall-scene-kind-icon flash" />
+                    <span className="hall-scene-name">{label}</span>
+                    {slot > 0 && (
+                      <kbd className="scene-inline-key" title={t("shortcuts.sceneSlot", { slot })}>
+                        {slot}
+                      </kbd>
+                    )}
+                  </div>
+                  <div className="hall-scene-tile-bottom">
+                    <span className={`hall-scene-state ${flashing ? "is-live" : ""}`}>
+                      {flashing ? `⚡ ${t("scenes.flashHolding")}` : t("scenes.flashHold")}
+                    </span>
+                    <span className="hall-scene-mode-tag">
+                      {t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}
+                    </span>
+                  </div>
+                </button>
+              );
+            }
+
             const disabled = isLive
               ? Boolean(offBlock || isStopping || pending !== null)
               : Boolean(goBlock || pending !== null);
+            const stepCount = scene.chaser?.steps?.length || 0;
             return (
-              <button
+              <div
                 key={scene.id}
-                type="button"
-                data-hall-scene={scene.id}
-                className={`hall-scene-tile ${isLive ? "active" : ""} ${isStopping ? "stopping" : ""}`}
+                className={`hall-scene-tile-wrap ${kind === "chaser" ? "is-chaser" : ""} ${flashing ? "is-flashing" : ""}`}
                 style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
-                disabled={disabled}
-                aria-pressed={isLive}
-                aria-label={isLive ? t("scenes.stopName", { name: label }) : t("scenes.play", { name: label })}
-                title={
-                  errorMessage(isLive ? offBlock : goBlock, t) ??
-                  t("scenes.executorHint", { executor: scene.exec })
-                }
-                onClick={() => toggleScene(scene, isLive)}
               >
-                <div className="hall-scene-tile-top">
-                  <span className="hall-scene-dot" aria-hidden="true" />
-                  <span className="hall-scene-name">{label}</span>
-                  {slot > 0 && (
-                    <kbd className="scene-inline-key" title={t("shortcuts.sceneSlot", { slot })}>
-                      {slot}
-                    </kbd>
-                  )}
-                </div>
-                <div className="hall-scene-tile-bottom">
-                  {isLive || isStopping ? (
-                    <>
-                      <span className="hall-scene-state is-live">
-                        {isStopping ? t("scenes.stopping") : `● ${t("scenes.onAir")}`}
-                      </span>
-                      {!isStopping && (
-                        <span className="hall-scene-stop-tag">
-                          <Icon name="stop" size={8} />
-                          <span>{t("scenes.stopShort")}</span>
+                <button
+                  type="button"
+                  data-hall-scene={scene.id}
+                  data-scene-kind={kind}
+                  className={`hall-scene-tile ${kind === "chaser" ? "is-chaser" : ""} ${isLive ? "active" : ""} ${isStopping ? "stopping" : ""} ${flashing ? "is-flashing" : ""}`}
+                  disabled={disabled}
+                  aria-pressed={isLive}
+                  aria-label={isLive ? t("scenes.stopName", { name: label }) : t("scenes.play", { name: label })}
+                  title={
+                    errorMessage(isLive ? offBlock : goBlock, t) ??
+                    t("scenes.executorHint", { executor: scene.exec })
+                  }
+                  onClick={() => toggleScene(scene, isLive)}
+                >
+                  <div className="hall-scene-tile-top">
+                    {kind === "chaser" ? (
+                      <Icon name="repeat" size={12} className="hall-scene-kind-icon chaser" />
+                    ) : (
+                      <span className="hall-scene-dot" aria-hidden="true" />
+                    )}
+                    <span className="hall-scene-name">{label}</span>
+                    {slot > 0 && (
+                      <kbd className="scene-inline-key" title={t("shortcuts.sceneSlot", { slot })}>
+                        {slot}
+                      </kbd>
+                    )}
+                  </div>
+                  <div className="hall-scene-tile-bottom">
+                    {flashing ? (
+                      <span className="hall-scene-state is-live">⚡ {t("scenes.flashHolding")}</span>
+                    ) : isLive || isStopping ? (
+                      <>
+                        <span className="hall-scene-state is-live">
+                          {isStopping ? t("scenes.stopping") : `● ${t("scenes.onAir")}`}
                         </span>
-                      )}
-                    </>
-                  ) : (
-                    <span className="hall-scene-state">
-                      {isPending ? t("scenes.pending") : t("hall.sceneTapPlay")}
-                    </span>
-                  )}
-                </div>
-              </button>
+                        {!isStopping && (
+                          <span className="hall-scene-stop-tag">
+                            <Icon name="stop" size={8} />
+                            <span>{t("scenes.stopShort")}</span>
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="hall-scene-state">
+                        {isPending
+                          ? t("scenes.pending")
+                          : kind === "chaser" && stepCount > 0
+                            ? t("scenes.chaserBadge", { count: stepCount })
+                            : t("hall.sceneTapPlay")}
+                      </span>
+                    )}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className={`hall-scene-flash-btn ${flashing ? "active" : ""}`}
+                  data-hall-flash={scene.id}
+                  disabled={Boolean(flashBlock)}
+                  aria-pressed={flashing}
+                  title={
+                    errorMessage(flashBlock, t) ??
+                    t("scenes.flashBtnTitle", {
+                      mode: t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp"),
+                      name: label,
+                    })
+                  }
+                  aria-label={t("scenes.flashBtnTitle", {
+                    mode: t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp"),
+                    name: label,
+                  })}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 && e.pointerType === "mouse") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    startFlash(scene, flashMode);
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    stopFlash(scene.id);
+                  }}
+                  onPointerCancel={(e) => {
+                    e.stopPropagation();
+                    stopFlash(scene.id);
+                  }}
+                  onLostPointerCapture={() => stopFlash(scene.id)}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Icon name="zap" size={11} />
+                </button>
+              </div>
             );
           })}
         </div>
       )}
 
-      {!compact && (onRecord || onShortcuts) && (
+      {!compact && (onRecord || onCreateChaser || onShortcuts) && (
         <div className="hall-scenes-footer">
           {onRecord && (
             <Button
@@ -526,6 +913,15 @@ export function HallScenesPanel({
               size="sm"
               icon={<Icon name="plus" size={14} />}
               onClick={onRecord}
+            />
+          )}
+          {onCreateChaser && (
+            <Button
+              label={t("scenes.kindChaser")}
+              variant="secondary"
+              size="sm"
+              icon={<Icon name="repeat" size={14} />}
+              onClick={onCreateChaser}
             />
           )}
           {onShortcuts && (
@@ -816,15 +1212,18 @@ export function RecordSceneModal({ state, onClose }) {
   );
 }
 
-export default function Scenes({ state, slots, onRecord, onClassicEditor, onShortcuts }) {
+export default function Scenes({ state, slots, onRecord, onCreateChaser, onClassicEditor, onShortcuts }) {
   const { t } = useLanguage();
+  const [filter, setFilter] = useState("all");
   const recordBlock = bridge.blockReason("scene_slot_find") || bridge.blockReason("scene_create");
+  const chaserBlock = bridge.blockReason("scene_slot_find") || bridge.blockReason("chaser_create");
+  const allScenes = state.config?.scenes || [];
   return (
     <>
       <div className="section-heading">
         <div>
           <h2>
-            {t("scenes.library")} <span>{state.config?.scenes?.length || 0}</span>
+            {t("scenes.library")} <span>{allScenes.length}</span>
           </h2>
           <p>{t("scenes.readback")}</p>
         </div>
@@ -833,6 +1232,15 @@ export default function Scenes({ state, slots, onRecord, onClassicEditor, onShor
             <Icon name="keyboard" />
             {t("scenes.assignKeys")}
           </Action>
+          {onCreateChaser && (
+            <Action
+              title={errorMessage(chaserBlock, t)}
+              onClick={onCreateChaser}
+            >
+              <Icon name="repeat" />
+              {t("scenes.createChaser")}
+            </Action>
+          )}
           <Action
             variant="primary"
             title={errorMessage(recordBlock, t)}
@@ -850,6 +1258,19 @@ export default function Scenes({ state, slots, onRecord, onClassicEditor, onShor
         </div>
       </div>
       <LiveSceneBar state={state} slots={slots} persistent />
+      <div className="scenes-toolbar-row">
+        <SegmentedControl
+          value={filter}
+          onChange={setFilter}
+          label={t("scenes.library")}
+          size="sm"
+        >
+          <SegmentedControlItem value="all" label={t("scenes.filterAll")} />
+          <SegmentedControlItem value="scene" label={t("scenes.filterScenes")} />
+          <SegmentedControlItem value="chaser" label={t("scenes.filterChasers")} />
+          <SegmentedControlItem value="flash" label={t("scenes.filterFlash")} />
+        </SegmentedControl>
+      </div>
       <div className="scene-fade">
         <Range
           label={t("scenes.fade")}
@@ -868,7 +1289,7 @@ export default function Scenes({ state, slots, onRecord, onClassicEditor, onShor
           {t("scenes.fadeHint")}
         </p>
       </div>
-      <SceneCards state={state} slots={slots} full />
+      <SceneCards state={state} slots={slots} filter={filter} full />
     </>
   );
 }

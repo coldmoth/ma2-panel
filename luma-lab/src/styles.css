@@ -5538,3 +5538,530 @@ input[type="range"]:disabled {
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
+
+
+/* ═══ Stage 3 (v3.5.0): BPM / Tap Tempo, Flash Pads, Native Chasers ═══ */
+@keyframes luma-beat-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+    box-shadow: 0 0 0 0 rgba(56, 214, 196, 0);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.18);
+    box-shadow: 0 0 8px 2px rgba(56, 214, 196, 0.55);
+  }
+  45% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+}
+
+.bpm-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 2px 4px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  color: var(--text);
+  flex-shrink: 0;
+}
+.bpm-control.disabled {
+  opacity: 0.55;
+}
+.bpm-control.is-tapping {
+  border-color: rgba(56, 214, 196, 0.7);
+  box-shadow: 0 0 0 2px rgba(56, 214, 196, 0.16);
+}
+.bpm-tap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 214, 196, 0.28);
+  background: rgba(56, 214, 196, 0.1);
+  color: #8bf3e6;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: transform 80ms ease, background 120ms ease, border-color 120ms ease;
+}
+.bpm-tap-btn:hover:not(:disabled) {
+  background: rgba(56, 214, 196, 0.2);
+  border-color: rgba(56, 214, 196, 0.52);
+}
+.bpm-tap-btn.flash,
+.bpm-tap-btn:active:not(:disabled) {
+  transform: scale(0.95);
+  background: rgba(56, 214, 196, 0.36);
+  color: #ffffff;
+}
+.bpm-beat-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #38d6c4;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.bpm-beat-dot.is-live {
+  animation: luma-beat-pulse var(--beat-ms, 500ms) ease-out infinite;
+}
+.bpm-readout-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  height: 28px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.bpm-readout-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+}
+.bpm-readout-btn output {
+  font-size: 13px;
+  font-weight: 700;
+  min-width: 28px;
+  text-align: right;
+}
+.bpm-readout-btn small {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+.bpm-quick-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 2px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+.bpm-scale-btn {
+  height: 26px;
+  min-width: 24px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bpm-scale-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+.bpm-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bpm-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bpm-menu-input {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.bpm-menu-input > :first-child {
+  flex: 1;
+}
+.bpm-menu-scale {
+  display: flex;
+  justify-content: center;
+}
+.bpm-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.bpm-preset-chip {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.bpm-preset-chip:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+.bpm-preset-chip.active {
+  border-color: rgba(56, 214, 196, 0.65);
+  background: rgba(56, 214, 196, 0.18);
+  color: #9bf6eb;
+}
+.bpm-menu-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* Scenes toolbar & card variants (Flash Pads + Chasers + Lightning Bolt) */
+.scenes-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.scene-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.scene-flash-bolt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 184, 77, 0.32);
+  background: rgba(255, 184, 77, 0.1);
+  color: #ffc870;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition: background 100ms ease, transform 80ms ease, box-shadow 100ms ease;
+}
+.scene-flash-bolt:hover:not(:disabled) {
+  background: rgba(255, 184, 77, 0.22);
+  border-color: rgba(255, 184, 77, 0.6);
+}
+.scene-flash-bolt.active,
+.scene-flash-bolt:active:not(:disabled) {
+  background: #ffb84d;
+  color: #1a1204;
+  border-color: #ffd58a;
+  box-shadow: 0 0 12px rgba(255, 184, 77, 0.55);
+  transform: scale(0.94);
+}
+.scene-card-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.scene-card-gear:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+.scene-settings-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.scene-settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.scene-settings-row > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.scene-card.is-flash {
+  border-color: rgba(255, 184, 77, 0.3);
+}
+.scene-card.is-flash.is-flashing,
+.scene-card.is-flashing {
+  border-color: rgba(255, 198, 92, 0.9);
+  box-shadow: 0 0 0 2px rgba(255, 184, 77, 0.25), 0 8px 24px rgba(255, 145, 50, 0.22);
+}
+.scene-card.is-chaser {
+  border-color: rgba(56, 214, 196, 0.26);
+}
+.scene-flash-pad {
+  touch-action: none;
+  user-select: none;
+}
+.scene-art-flash {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 82px;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 184, 77, 0.22), rgba(20, 23, 34, 0.92) 72%);
+  position: relative;
+}
+.scene-flash-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(255, 184, 77, 0.14);
+  border: 1px solid rgba(255, 184, 77, 0.35);
+  color: #ffc870;
+  transition: transform 90ms ease, background 100ms ease, box-shadow 100ms ease;
+}
+.scene-flash-glyph.active {
+  background: #ffb84d;
+  color: #1b1203;
+  transform: scale(1.08);
+  box-shadow: 0 0 20px rgba(255, 184, 77, 0.7);
+}
+.scene-kind-chip {
+  position: absolute;
+  left: 8px;
+  bottom: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  backdrop-filter: blur(6px);
+}
+.scene-kind-chip.flash {
+  background: rgba(255, 184, 77, 0.2);
+  border: 1px solid rgba(255, 184, 77, 0.45);
+  color: #ffd38a;
+}
+.scene-kind-chip.chaser {
+  background: rgba(56, 214, 196, 0.18);
+  border: 1px solid rgba(56, 214, 196, 0.42);
+  color: #9bf6eb;
+}
+.flash-dot {
+  background: #ffb84d !important;
+  box-shadow: 0 0 8px rgba(255, 184, 77, 0.85) !important;
+}
+.scene-chaser-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(56, 214, 196, 0.03);
+}
+
+/* Hall sidebar tiles: Flash pad, Chaser, and Lightning Bolt */
+.hall-scene-tile-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.hall-scene-tile-wrap > .hall-scene-tile {
+  width: 100%;
+  padding-right: 30px;
+}
+.hall-scene-flash-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 184, 77, 0.28);
+  background: rgba(255, 184, 77, 0.1);
+  color: #ffc870;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  z-index: 2;
+  transition: background 90ms ease, transform 80ms ease;
+}
+.hall-scene-flash-btn:hover:not(:disabled) {
+  background: rgba(255, 184, 77, 0.24);
+  border-color: rgba(255, 184, 77, 0.58);
+}
+.hall-scene-flash-btn.active,
+.hall-scene-flash-btn:active:not(:disabled) {
+  background: #ffb84d;
+  color: #1b1203;
+  box-shadow: 0 0 10px rgba(255, 184, 77, 0.65);
+  transform: scale(0.92);
+}
+.hall-scene-tile.is-flash {
+  border-color: rgba(255, 184, 77, 0.34);
+  background: linear-gradient(155deg, rgba(255, 184, 77, 0.12), rgba(24, 27, 40, 0.88));
+  touch-action: none;
+  user-select: none;
+}
+.hall-scene-tile.is-flash.is-flashing,
+.hall-scene-tile.is-flashing {
+  border-color: #ffc870;
+  box-shadow: 0 0 0 1px rgba(255, 184, 77, 0.4), 0 0 16px rgba(255, 160, 50, 0.28);
+}
+.hall-scene-tile.is-chaser {
+  border-color: rgba(56, 214, 196, 0.28);
+}
+.hall-scene-kind-icon {
+  flex-shrink: 0;
+}
+.hall-scene-kind-icon.flash {
+  color: #ffc870;
+}
+.hall-scene-kind-icon.chaser {
+  color: #5eead4;
+}
+.hall-scene-mode-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 184, 77, 0.16);
+  color: #ffd38a;
+}
+
+/* Chaser Builder Modal */
+.chaser-builder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.chaser-section-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sub);
+  margin-bottom: 6px;
+}
+.chaser-source-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 112px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+.chaser-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.chaser-source-chip:hover:not(:disabled) {
+  background: rgba(56, 214, 196, 0.12);
+  border-color: rgba(56, 214, 196, 0.45);
+}
+.chaser-source-chip small {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.chaser-steps-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chaser-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+.chaser-step-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+.chaser-step-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.chaser-step-name b {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chaser-step-name small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.chaser-step-actions {
+  display: inline-flex;
+  gap: 3px;
+}
+.chaser-step-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.chaser-step-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+.chaser-step-btn.danger:hover:not(:disabled) {
+  background: rgba(255, 92, 114, 0.18);
+  border-color: rgba(255, 92, 114, 0.45);
+  color: #ff99a8;
+}
+.chaser-options-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 12px;
+  align-items: end;
+}
+
+@media (max-width: 1180px) {
+  .bpm-quick-scale {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .chaser-options-grid {
+    grid-template-columns: 1fr;
+  }
+}

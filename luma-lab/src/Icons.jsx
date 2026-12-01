@@ -47,8 +47,11 @@ const paths = {
   lineUp: "M4 19L20 5 M6 17a1.5 1.5 0 1 0 0 .01 M12 12a1.5 1.5 0 1 0 0 .01 M18 7a1.5 1.5 0 1 0 0 .01",
   orbit: "M12 2a10 10 0 1 0 10 10 M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
   unlink: "M18.84 12.25 20.56 10.53a4 4 0 0 0-5.66-5.66l-1.72 1.72 M5.16 11.75 3.44 13.47a4 4 0 0 0 5.66 5.66l1.72-1.72 M8 2v3 M2 8h3 M16 19v3 M19 16h3",
+  zap: "M13 2 4 14h7l-1 8 10-12h-7l0-8z",
+  repeat: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3",
+  tempo: "M12 3 5 20h14L12 3z M12 15l5-7",
 };
-const FILLED_ICONS = new Set(["stop", "play"]);
+const FILLED_ICONS = new Set(["stop", "play", "zap"]);
 export function Icon({ name, size = 18, ...props }) {
   const filled = FILLED_ICONS.has(name);
   return (

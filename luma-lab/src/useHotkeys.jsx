@@ -11,6 +11,7 @@ export default function useHotkeys(options) {
   const armed = useRef(null),
     armTimer = useRef(null),
     keys = useRef(new Set()),
+    flashHeld = useRef(new Map()),
     jogPending = useRef(false);
   const { state, enabled = true } = options;
   const jogBlocked = bridge.blockReason("jog")?.code;
@@ -30,8 +31,27 @@ export default function useHotkeys(options) {
     enabled,
   ]);
   useEffect(() => {
+    const releaseFlash = (code = null) => {
+      const entries = code === null ? [...flashHeld.current.entries()] : flashHeld.current.has(code) ? [[code, flashHeld.current.get(code)]] : [];
+      for (const [k, held] of entries) {
+        clearInterval(held.ping);
+        flashHeld.current.delete(k);
+        if (bridge.state.connected && !bridge.blockReason("scene_flash_stop")) {
+          bridge
+            .action({
+              a: "scene_flash_stop",
+              id: held.scene.id,
+              mode: held.mode,
+              scene_identity: held.scene.identity,
+              config_revision: bridge.state.config?.revision,
+            })
+            .catch(() => {});
+        }
+      }
+    };
     const clear = () => {
       keys.current.clear();
+      releaseFlash();
       armed.current = null;
       latest.current.onArm(false);
       clearTimeout(armTimer.current);
@@ -115,12 +135,75 @@ export default function useHotkeys(options) {
             latest.current.onArm(false);
           }, 600);
       }
+      if (e.code === "KeyT" && !e.shiftKey) {
+        if (latest.current.onTapTempo) {
+          e.preventDefault();
+          latest.current.onTapTempo();
+        }
+        return;
+      }
+      if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        const index = Number(e.code.slice(5)) - 1;
+        const scene = slots[index];
+        if (scene) {
+          e.preventDefault();
+          if (!flashHeld.current.has(e.code)) {
+            const reason = bridge.blockReason("scene_flash_start");
+            if (reason) {
+              bridge.report(reason);
+              return;
+            }
+            const mode = scene.flash_mode || "temp";
+            const ping = setInterval(() => {
+              if (bridge.state.connected && !bridge.blockReason("scene_flash_ping")) {
+                bridge.action({ a: "scene_flash_ping", id: scene.id }).catch(() => {});
+              }
+            }, 1000);
+            flashHeld.current.set(e.code, { scene, mode, ping });
+            act({
+              a: "scene_flash_start",
+              id: scene.id,
+              mode,
+              scene_identity: scene.identity,
+              config_revision: state.config.revision,
+            });
+          }
+        } else if (invalidSlots[index]) {
+          e.preventDefault();
+          bridge.report({ code: "scene_shortcut_unverified" });
+        }
+        return;
+      }
       if (/^[1-9]$/.test(e.key)) {
         const index = Number(e.key) - 1;
         const scene = slots[index];
         if (scene) {
           e.preventDefault();
-          act({ a: "scene_go", id: scene.id, scene_identity: scene.identity, config_revision: state.config.revision });
+          if (scene.kind === "flash") {
+            if (!flashHeld.current.has(e.code)) {
+              const reason = bridge.blockReason("scene_flash_start");
+              if (reason) {
+                bridge.report(reason);
+                return;
+              }
+              const mode = scene.flash_mode || "temp";
+              const ping = setInterval(() => {
+                if (bridge.state.connected && !bridge.blockReason("scene_flash_ping")) {
+                  bridge.action({ a: "scene_flash_ping", id: scene.id }).catch(() => {});
+                }
+              }, 1000);
+              flashHeld.current.set(e.code, { scene, mode, ping });
+              act({
+                a: "scene_flash_start",
+                id: scene.id,
+                mode,
+                scene_identity: scene.identity,
+                config_revision: state.config.revision,
+              });
+            }
+          } else {
+            act({ a: "scene_go", id: scene.id, scene_identity: scene.identity, config_revision: state.config.revision });
+          }
         } else if (invalidSlots[index]) {
           e.preventDefault();
           bridge.report({ code: "scene_shortcut_unverified" });
@@ -138,6 +221,9 @@ export default function useHotkeys(options) {
     }
     function up(e) {
       keys.current.delete(e.key);
+      if (flashHeld.current.has(e.code)) {
+        releaseFlash(e.code);
+      }
     }
     function focusChanged(e) {
       if (ownsFocus(e.target)) clear();
@@ -191,6 +277,7 @@ export default function useHotkeys(options) {
       observer.disconnect();
       clearInterval(interval);
       clearTimeout(armTimer.current);
+      releaseFlash();
       keys.current.clear();
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up, true);
