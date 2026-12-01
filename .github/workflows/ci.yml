@@ -232,9 +232,19 @@ jobs:
       - name: Published v3.3.0 existing buttons and opt-in RC (fixture GitHub)
         run: uv run --no-sync python scripts/update_channels_windows.py
       - name: Browser stable update and rollback from published v3.3.2
-        run: uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.3.2 --output test-results/luma-from-classic
+        run: |
+          if ((Get-Content ma2panel/VERSION -Raw).Trim() -notmatch '-') {
+            uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.3.2 --output test-results/luma-from-classic
+          } else {
+            Write-Host "Skipping stable-only v3.3.2 upgrade check for prerelease version"
+          }
       - name: Browser stable update and rollback from published v3.4.0-beta.2
-        run: uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.4.0-beta.2 --output test-results/luma-from-beta
+        run: |
+          if ((Get-Content ma2panel/VERSION -Raw).Trim() -notmatch '-') {
+            uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.4.0-beta.2 --output test-results/luma-from-beta
+          } else {
+            Write-Host "Skipping stable-only v3.4.0-beta.2 upgrade check for prerelease version"
+          }
       - name: Delivered embedded Python, BAT and update rollback
         run: uv run --no-sync python scripts/windows_delivered.py
       - name: HTTP and WebSocket from delivered runtime (mock only)

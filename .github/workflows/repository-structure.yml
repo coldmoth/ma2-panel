@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   windows-release:
+    if: ${{ github.ref_type != 'tag' || !contains(github.ref_name, '-') }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
