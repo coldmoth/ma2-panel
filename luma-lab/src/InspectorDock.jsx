@@ -115,15 +115,16 @@ export default function InspectorDock({
   const count = selected.length;
   const hasSelection = count > 0;
   const selectionKey = selected.map((f) => f.id).join(",");
+  const [dockPinned, setDockPinned] = useStored("dockTabPinned", false);
   const [sideTab, setSideTab] = useState(hasSelection ? "control" : "scenes");
   const prevSelectionKey = useRef(selectionKey);
 
   useEffect(() => {
     if (selectionKey !== prevSelectionKey.current) {
       prevSelectionKey.current = selectionKey;
-      setSideTab(hasSelection ? "control" : "scenes");
+      if (!dockPinned) setSideTab(hasSelection ? "control" : "scenes");
     }
-  }, [selectionKey, hasSelection]);
+  }, [selectionKey, hasSelection, dockPinned]);
 
   useEffect(() => {
     prevSelectionKey.current = selectionKey;
@@ -161,6 +162,7 @@ export default function InspectorDock({
               icon={<Icon name="scenes" size={14} />}
             />
           </SegmentedControl>
+          <button type="button" className="dock-pin-btn" aria-pressed={dockPinned} title={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} aria-label={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} onClick={() => setDockPinned(!dockPinned)}><Icon name="pin" size={14} /></button>
           {sideTab === "scenes" && hasSelection && (
             <button
               type="button"

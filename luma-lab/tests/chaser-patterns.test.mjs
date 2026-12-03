@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  hexToPercentRgb, moveColorItem, buildColorMatrixPreview,
   autoOrderFixtures,
   reverseOrder,
   moveOrderItem,
@@ -113,4 +114,26 @@ test("buildGroupPatternSteps expands ordered groups into steps with clean scope"
   assert.equal(stepIndexAtBeat(2, 3, "bounce"), 2);
   assert.equal(stepIndexAtBeat(3, 3, "bounce"), 1);
   assert.equal(stepIndexAtBeat(1, 3, "backward"), 2);
+});
+
+
+test("color queue helpers and matrix", () => {
+  assert.deepEqual(hexToPercentRgb("#f08"), [100, 0, 53]);
+  assert.deepEqual(hexToPercentRgb("#123456"), [7, 20, 34]);
+  assert.deepEqual(hexToPercentRgb("invalid"), [100, 100, 100]);
+  const list = [1, 2, 3];
+  assert.deepEqual(moveColorItem(list, 1, 1), [1, 3, 2]);
+  assert.deepEqual(moveColorItem(list, 0, -1), list);
+  assert.deepEqual(list, [1, 2, 3]);
+  const colors = [{rgb: [100, 0, 0]}, {rgb: [0, 0, 100]}];
+  const matrix = buildColorMatrixPreview("wave", colors, 8);
+  assert.equal(matrix.length, 6);
+  assert.equal(matrix[0].length, 8);
+  assert.deepEqual(matrix[0][0], colors[1].rgb);
+  assert.deepEqual(buildColorMatrixPreview("all", [], 6), []);
+});
+
+test("color builder translations exist in both languages", async () => {
+  const {en, ru} = await import("../src/messages.mjs");
+  for (const lang of [en, ru]) for (const key of ["patColorAllDesc", "patColorOddEvenDesc", "patColorWaveDesc", "patColorShiftDesc", "colorQueue", "clearQueue", "colorQueueHint", "addColor", "customColor", "addCustom", "ma2Presets", "colorOnlyMode", "colorDimMode", "colorDimHint", "moveColorLeft", "moveColorRight", "removeColor", ...["red", "amber", "gold", "green", "cyan", "blue", "violet", "magenta", "white"].map(x => `swatch.${x}`)]) assert.ok(lang[`chaser.${key}`], key);
 });

@@ -739,6 +739,7 @@ export default function App() {
             </div>
           )}
 
+          <div className="floating-banners">
           {planNotice && planNotice.name === config?.show && (
             <div className="inline-notice" role="status">
               {t("shell.planLoaded", { deskShow: planNotice.name })}
@@ -819,6 +820,7 @@ export default function App() {
               {t("shell.blackoutArmed")}
             </div>
           )}
+          </div>
 
           {page === "hall" && (
             <>

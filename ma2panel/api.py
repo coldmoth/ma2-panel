@@ -53,31 +53,34 @@ PROBE_COMMANDS = ["ListVar", "List Fixture", "List Group 1 Thru 999", "List Pres
 
 
 def _lan_urls(port, bind_host):
+    import ipaddress
     import socket
     import threading
+    if bind_host in ("127.0.0.1", "localhost", "::1"):
+        return []
     addresses = []
     def add(ip):
         if ip and not ip.startswith(("127.", "0.", "169.254.")) and ip not in addresses:
             addresses.append(ip)
-    for target in (("192.0.2.1", 80), ("10.255.255.255", 1)):
+    if bind_host not in ("", "0.0.0.0", "::"):
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.settimeout(0.1)
-                sock.connect(target)
-                add(sock.getsockname()[0])
-        except OSError:
+            ip = ipaddress.ip_address(bind_host)
+            if ip.version == 4:
+                add(str(ip))
+        except ValueError:
             pass
-    resolved = []
-    def resolve():
-        try:
-            resolved.extend(info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
-        except OSError:
-            pass
-    worker = threading.Thread(target=resolve, daemon=True)
-    worker.start()
-    worker.join(0.1)
-    for ip in resolved[:]:
-        add(ip)
+    if not addresses:
+        resolved = []
+        def resolve():
+            try:
+                resolved.extend(info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
+            except OSError:
+                pass
+        worker = threading.Thread(target=resolve, daemon=True)
+        worker.start()
+        worker.join(0.1)
+        for ip in resolved[:]:
+            add(ip)
     return [f"http://{ip}:{port}/" for ip in addresses]
 
 
@@ -344,7 +347,9 @@ def register(app, c, is_loopback):
         if not secret_exists:
             secret = secret or password
         # Editable values go back exactly as stored: they are the owner's own settings, and the password never lives in them.
-        return {"network": {"port": int(settings.get("port", 8781)), "bind_host": str(settings.get("host", "0.0.0.0")), "loopback_only": str(settings.get("host", "0.0.0.0")) in ("127.0.0.1", "localhost", "::1"), "lan_urls": _lan_urls(int(settings.get("port", 8781)), str(settings.get("host", "0.0.0.0")))}, "settings": without_passwords(stored), "password_set": bool(secret),
+        net_port = int(settings.get("port", 8080))
+        bind_host = str(settings.get("bind", settings.get("host", "127.0.0.1")))
+        return {"network": {"port": net_port, "bind_host": bind_host, "loopback_only": bind_host in ("127.0.0.1", "localhost", "::1"), "lan_urls": _lan_urls(net_port, bind_host)}, "settings": without_passwords(stored), "password_set": bool(secret),
                 "defaults": {"ma2": DEFAULT_MA2, "safety": DEFAULT_SAFETY}, "path": str(settings_path),
                 "config_attrs": c.get_config_attrs()}
 

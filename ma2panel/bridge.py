@@ -80,9 +80,9 @@ def is_loopback(request: Request) -> bool:
 # «История»: names, and which actions change only the desk (shown in the list, not undone by the panel)
 HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Позиция", "jog": "Позиция", "nudge": "Позиция", "aim": "Позиция",
                  "preset_go": "Пресет позиции", "focus_marker_go": "Точка фокуса", "focus_follow": "Ведение цели",
-                 "zoom": "Zoom", "focus": "Focus", "strobe": "Стробоскоп", "scene_go": "Сцена",
+                 "zoom": "Zoom", "focus": "Focus", "strobe": "Стробоскоп", "scene_fader": "Фейдер сцены", "scene_go": "Сцена",
                  "scene_off": "Сцена выкл", "scene_flash_start": "Flash", "scene_flash_stop": "Flash выкл",
-                 "scene_kind_set": "Тип сцены", "bpm_set": "Темп (BPM)", "chaser_create": "Создание чейзера",
+                 "scene_kind_set": "Тип сцены", "scene_reorder": "Порядок сцен", "bpm_set": "Темп (BPM)", "chaser_create": "Создание чейзера",
                  "chaser_update": "Параметры чейзера", "chaser_generate": "Генерация чейзера",
                  "chaser_draft_start": "Черновик чейзера", "chaser_draft_capture": "Шаг чейзера",
                  "chaser_draft_add_scene": "Шаг чейзера из сцены", "chaser_draft_remove_step": "Удаление шага чейзера",
@@ -99,7 +99,7 @@ HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Пози
                  "show_load": "Загрузка шоу", "show_new": "Новое шоу", "show_bind": "План шоу", "plan_copy": "Копия плана", "page_go": "Страница", "undo": "Откат"}
 HISTORY_LIGHT = {"dim", "color", "move", "jog", "nudge", "aim", "preset_go", "focus_marker_go", "focus_follow", "zoom", "focus", "strobe"}
 SCENE_PLAYBACK = {"scene_go", "scene_off"}
-LIGHT_ACTIONS = HISTORY_LIGHT | SCENE_PLAYBACK | {"blackout", "master", "bpm_set", "scene_flash_start", "scene_flash_stop", "highlight", "highlight_off", "ma2_preset_go"}
+LIGHT_ACTIONS = HISTORY_LIGHT | SCENE_PLAYBACK | {"scene_fader", "blackout", "master", "bpm_set", "scene_flash_start", "scene_flash_stop", "highlight", "highlight_off", "ma2_preset_go"}
 HISTORY_DESK = {"scene_go", "scene_off", "blackout", "bpm_set", "scene_create", "chaser_create", "chaser_update",
                 "chaser_generate", "chaser_draft_commit", "scene_rename", "page_save", "group_store_ma2", "show_load", "show_new",
                 "show_bind", "plan_copy", "page_go", "programmer_clear"}
@@ -194,6 +194,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     export_dir = ma2.get("export_dir") or str(Path(config_path).parent / "importexport")
     if mock and not Path(export_dir).is_dir():
         export_dir = tempfile.mkdtemp()
+    scene_levels = {}
+    confirmed_scene_execs = {}
+    scene_cache_revision = [0]
     scene_evidence = Evidence()
     value_evidence = Evidence()
     sent_evidence = Evidence("panel")
@@ -213,7 +216,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     operation = ContextVar("operation", default=None)
     bridge_epoch = uuid.uuid4().hex
     state["blackout_epoch"] = 0
-    config_writes = {"scene_fade", "scene_kind_set", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
+    config_writes = {"scene_fade", "scene_kind_set", "scene_reorder", "layout_save", "hall_save", "fixture_flag", "group_save", "group_delete",
                      "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate",
                      "truss_save", "truss_delete",
                      "beam_home", "beam_invert", "dmx_map", "rdm_link",
@@ -418,7 +421,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
 
     def scenes_msg():
         values, meta = scene_evidence.snapshot(sc["id"] for sc in cfg["scenes"])
-        return {"running": values, "running_meta": meta, "flashing": flashing_ids()}
+        return {"running": values, "running_meta": meta, "flashing": flashing_ids(), "faders": dict(scene_levels)}
 
     def values_meta():
         attrs = sent_evidence.snapshot(k for k in sent_evidence.records if k.startswith("sent:"))[1]
@@ -780,6 +783,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 highlight_stuck("изменился контекст шоу")
             invalidate_profiles()
             state["plan_epoch"] += 1
+            scene_levels.clear()
             if show.get("name"):
                 state["initial_show_identified"] = True
             invalidate_scene_offers()
@@ -932,7 +936,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return reason("scene_overwrite_disabled", "перезапись существующей сцены отключена: запишите новую сцену в пустой executor")
         feature = {"move_start": "move", "nudge": "move", "jog": "move", "aim": "move", "preset_go": "move", "preset_save": "move",
                    "focus_marker_go": "move", "focus_follow": "move",
-                   "scene_go": "scenes", "scene_off": "scenes", "scene_flash_start": "scenes", "scene_flash_stop": "scenes",
+                   "scene_fader": "scenes", "scene_go": "scenes", "scene_off": "scenes", "scene_flash_start": "scenes", "scene_flash_stop": "scenes",
                    "scene_flash_ping": "scenes", "chaser_update": "scenes", "blackout": "scenes",
                    "scene_slot_find": "store", "scene_create": "store", "chaser_create": "store",
                    "chaser_generate": "store", "chaser_draft_start": "store", "chaser_draft_capture": "store",
@@ -1324,7 +1328,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             result_meta["exact_pos"] = exact_pos
             s["base"] = None
             return lines, values
-        if a in SCENE_PLAYBACK:
+        if a in SCENE_PLAYBACK | {"scene_fader"}:
             scene = find(cfg["scenes"], action.get("id"))
             check_scene(scene["exec"])
         if a == "scene_go":
@@ -1357,6 +1361,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         scene = next((sc for sc in cfg["scenes"] if sc["exec"] == ex), None)
         if scene is None:
             return "scene_removed"
+        if scene.get("kind") not in (None, "", "scene"):
+            return "scene_kind_changed"
         if scene["identity"] != identity:
             return "scene_identity_changed"
         try:
@@ -1431,7 +1437,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             gen = link._gen  # a drop and reconnect in the middle must not let the second half of the lines through
             stop_epoch = link._stop_epoch
             transition_owners = {}
-            if a == "scene_go" and scene.get("kind") != "chaser":
+            if a == "scene_go" and scene.get("kind") in (None, "", "scene"):
                 owned = owned_scene_execs()
                 for ex, identity in sorted(owned.items()):
                     reason = scene_release_reason(ex, identity)
@@ -1463,13 +1469,21 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                                     update_show(show_from(reply))
                                     check_show()
                                 return reply
-                            if scene.get("kind") == "chaser":
-                                await confirm_chaser_scene(send_probe, scene["exec"])
-                            else:
-                                affected = {scene['exec']}
-                                affected.update(line.rsplit(' ', 1)[-1] for line in lines if line.startswith('Masterfade '))
-                                for ex in sorted(affected):
-                                    await confirm_manual_scene(send_probe, ex)
+                            kind = "chaser" if scene.get("kind") == "chaser" else "manual"
+                            affected = {scene['exec']}
+                            affected.update(line.rsplit(' ', 1)[-1] for line in lines if line.startswith('Masterfade '))
+                            for ex in sorted(affected):
+                                key = (link._gen, link._stop_epoch, state["plan_epoch"], state["show"].get("name"), ex, kind)
+                                if time.monotonic() - confirmed_scene_execs.get(key, float('-inf')) < 120:
+                                    continue
+                                cache_revision = scene_cache_revision[0]
+                                try:
+                                    await (confirm_chaser_scene if kind == "chaser" else confirm_manual_scene)(send_probe, ex)
+                                except Exception:
+                                    confirmed_scene_execs.pop(key, None)
+                                    raise
+                                if scene_cache_revision[0] == cache_revision:
+                                    confirmed_scene_execs[key] = time.monotonic()
                         check_scene_intent(action)
                 except ActionError as e:
                     if scene is not None:
@@ -1511,7 +1525,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             # Invalidate before the first send: even a partially failed newer action owns the scene.
             if a in ("scene_go", "scene_off", "blackout"):
                 touched = ({sc["id"] for sc in cfg["scenes"]} if a == "blackout" else
-                           {sc["id"] for sc in cfg["scenes"]} if a == "scene_go" else {action["id"]})
+                           ({action["id"]} | {sc["id"] for sc in cfg["scenes"] if sc["exec"] in transition_owners}) if a == "scene_go" else {action["id"]})
                 for sid in touched:
                     scene_revision[sid] = scene_revision.get(sid, 0) + 1
                 scene_evidence.invalidate(touched)
@@ -1573,7 +1587,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     continue
                 if stopping:
                     owned_scene_execs().pop(line[len('Off Executor '):], None)
-                if starting and still_current() and scene.get('kind') != 'chaser':
+                if starting and still_current() and scene.get('kind') in (None, '', 'scene'):
                     last = link.last
                     uncertain = (last is not None and last is not last_before
                                  and last['cmd'] == line and last['status'] == 'unknown')
@@ -1616,6 +1630,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             state["shown"].get(fid, {}).pop(attr, None)
                             state["sent"].get(fid, set()).discard(attr)
                             sent_evidence.invalidate([f"sent:{fid}:{attr}"])
+            if a == "scene_fader":
+                scene_levels[action["id"]] = round(float(action["v"]), 1)
+                await broadcast({"faders": dict(scene_levels)})
+                dmx_wake.set()
             remember(a, action, ids, values, s, result_meta)
             if a == "bpm_set":
                 await broadcast({"bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"]})
@@ -2723,6 +2741,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         # Fixture numbers may now name different objects. Old extracted intents,
         # offers and Undo snapshots cannot cross a committed Patch import.
         state["plan_epoch"] += 1
+        scene_levels.clear()
         state["panel_pos_cache"].clear()
         state["follow_last_sent"].clear()
         invalidate_scene_offers()
@@ -2764,6 +2783,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         adopted_archive = archive
         original_attrs = loaded.get("attrs", {})
         state["plan_epoch"] += 1
+        scene_levels.clear()
         state["panel_pos_cache"].clear()
         state["follow_last_sent"].clear()
         invalidate_scene_offers()
@@ -3413,6 +3433,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 await broadcast(status_msg())
                 raise
             state["plan_epoch"] += 1
+            scene_levels.clear()
             invalidate_scene_offers()
             await release_flashes()
             state["master"] = None
@@ -3509,6 +3530,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 await broadcast(status_msg())
                 raise
             state["plan_epoch"] += 1
+            scene_levels.clear()
             invalidate_scene_offers()
             await release_flashes()
             state["master"] = None
@@ -3591,6 +3613,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         if not isinstance(action, dict) or not isinstance(action.get("a"), str):
             return {"ok": False, "err": "нужен объект с полем a"}
         a = action["a"]
+        if isinstance(a, str) and a in {"scene_create", "store_scene", "scene_delete", "scene_kind_set", "scene_reorder", "chaser_create", "chaser_update", "chaser_generate", "chaser_draft_commit", "show_load", "show_new", "scenes_import"}:
+            confirmed_scene_execs.clear()
+            scene_cache_revision[0] += 1
         s = sessions[ws]
         needs_epoch = "blackout_epoch" in action or state["blackout_epoch"] > 0 and a != "blackout"
         if a in LIGHT_ACTIONS and needs_epoch and (type(action.get("blackout_epoch")) is not int or action["blackout_epoch"] != state["blackout_epoch"]):
@@ -3600,7 +3625,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if type(epoch) is not int or epoch < state["auto_plan_epoch"]:
                 return refusal(a, reason("plan_context_changed", "План изменился; начните новое действие."))
         intent_ticket = action_ticket(ws)
-        if s.get("simple") and a not in ("scene_go", "scene_off", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "blackout"):
+        if s.get("simple") and a not in ("scene_fader", "scene_go", "scene_off", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "blackout"):
             return {**failure("в простом режиме недоступно", "permission_denied"), "a": a}
         if a == "plan_editing":
             active = action.get("active")
@@ -3821,8 +3846,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 check_scene_intent(action)
             if a in SLIDERS:
                 check_move(action) if a == "move" else build(action, {**cfg, "master": effective_master(settings, cfg)})  # reject bad values now, not on the tick
-                if a == "master":
+                if a in ("master", "scene_fader"):
                     ids = []
+                    if a == "scene_fader":
+                        check_scene(find(cfg["scenes"], action.get("id"))["exec"])
                 elif a == "move":
                     if s["base"] is None:
                         raise ActionError("нет move_start")
@@ -3853,7 +3880,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     ids = heads(s, selected(s))
                 else:
                     ids = selected(s)  # the tab's selection at this moment: a later group change cannot redirect this value
-                key = f"{id(ws)}:{a}"
+                key = f"{id(ws)}:{a}" + (f":{action['id']}" if a == "scene_fader" else "")
                 if a in ("dim", "color"):
                     throttle.stop(key + ":fade")  # a new value of this tab ends its running fade
                     if action.get("fade") and (starts := fade_starts(a, ids)):
@@ -4154,19 +4181,39 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         await release_flash(ex, mode_override=mode_used)
                     state["last_light_at"] = time.monotonic()
                     return {"ok": True, "a": a}
+            if a == "scene_reorder":
+                async with action_lock:
+                    ids = action.get("ids")
+                    by_id = {sc["id"]: sc for sc in cfg["scenes"]}
+                    if (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)
+                            or len(ids) != len(set(ids)) or set(ids) != set(by_id)):
+                        raise ActionError("ids: нужен полный список ID сцен без повторов")
+                    reordered = [by_id[i] for i in ids]
+                    save_working_plan({**cfg, "attrs": original_attrs, "scenes": reordered})
+                    cfg["scenes"] = reordered
+                    await broadcast(config_msg())
+                return {"ok": True, "a": a, "ids": ids}
             if a == "scene_kind_set":
                 async with action_lock:
                     scenes = list(cfg["scenes"])
                     target_sc = find(scenes, action.get("id"))
                     updated_sc = dict(target_sc)
                     if "kind" in action:
-                        if action["kind"] not in ("scene", "chaser", "flash"):
-                            raise ActionError("kind: нужен scene, chaser или flash")
+                        if action["kind"] not in ("scene", "layer", "chaser", "flash"):
+                            raise ActionError("kind: нужен scene, layer, chaser или flash")
                         updated_sc["kind"] = action["kind"]
                     if "flash_mode" in action:
                         if action["flash_mode"] not in ("temp", "flash"):
                             raise ActionError("flash_mode: нужен temp или flash")
                         updated_sc["flash_mode"] = action["flash_mode"]
+                    if "color" in action:
+                        color = action["color"]
+                        if color is None or color == "":
+                            updated_sc.pop("color", None)
+                        elif isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                            updated_sc["color"] = color.lower()
+                        else:
+                            raise ActionError("color: нужен #RRGGBB или пусто")
                     updated_scenes = [updated_sc if sc is target_sc else sc for sc in scenes]
                     save_working_plan({**cfg, "attrs": original_attrs, "scenes": updated_scenes})
                     cfg["scenes"] = updated_scenes
@@ -4295,6 +4342,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             raise ActionError(reply.strip() or "ошибка пульта")
                         ch["step_fade"] = round(float(sf), 1)
                     updated_sc = {**target_sc, "chaser": ch}
+                    if "color" in action:
+                        color = action["color"]
+                        if color is None or color == "":
+                            updated_sc.pop("color", None)
+                        elif isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                            updated_sc["color"] = color.lower()
+                        else:
+                            raise ActionError("color: нужен #RRGGBB или пусто")
                     updated_scenes = [updated_sc if sc is target_sc else sc for sc in scenes]
                     save_working_plan({**cfg, "attrs": original_attrs, "scenes": updated_scenes})
                     cfg["scenes"] = updated_scenes
@@ -4674,6 +4729,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 await broadcast({"chaser_draft": None})
                 return {"ok": True, "a": a, "chaser_draft": None, **({"warning": delete_err} if delete_err else {})}
             if a in ("scene_create", "page_save"):
+                if a == "scene_create":
+                    kind, flash_mode, color = action.get("kind"), action.get("flash_mode"), action.get("color")
+                    if kind is not None and kind not in ("scene", "layer", "flash"):
+                        raise ActionError("kind: нужен scene, layer или flash")
+                    if flash_mode is not None and flash_mode not in ("temp", "flash"):
+                        raise ActionError("flash_mode: нужен temp или flash")
+                    if color is not None and color != "" and (not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+                        raise ActionError("color: нужен #RRGGBB или пусто")
                 label = parse_label(action)
                 if '"' in label:
                     raise ActionError("в имени нельзя кавычки")
@@ -4816,6 +4879,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         await confirm_write_show(gen)
                         entry = {**new_scene(ex, old["label"] if replacing else label),
                                  "named": True, "fixtures": ids}
+                        if kind in ("layer", "flash"):
+                            entry["kind"] = kind
+                        if flash_mode is not None:
+                            entry["flash_mode"] = flash_mode
+                        if color:
+                            entry["color"] = color.lower()
                         if old:
                             entry["id"] = old["id"]  # same row and position, new Cue identity
                         if spare:
@@ -4922,6 +4991,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             if not ok:
                                 raise ActionError(reply.strip() or "ошибка пульта")
                         scenes = [s for s in cfg["scenes"] if s is not scene]
+                        scene_levels.pop(scene["id"], None)
                     save_working_plan({**cfg, "attrs": original_attrs, "scenes": scenes})
                     cfg["scenes"] = scenes
                 await broadcast(config_msg())
@@ -5211,6 +5281,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         except Exception:  # one bad message must not kill the panel's connection
             log.exception("action failed: %.200s", text)
             reply = {"ok": False, "err": "внутренняя ошибка моста"}
+        if isinstance(a, str) and a in {"scene_create", "store_scene", "scene_delete", "scene_kind_set", "scene_reorder", "chaser_create", "chaser_update", "chaser_generate", "chaser_draft_commit", "show_load", "show_new", "scenes_import"}:
+            confirmed_scene_execs.clear()
+            scene_cache_revision[0] += 1
         if isinstance(a, str) and a not in SLIDERS and reply and reply.get("ok"):
             op = operation.get() or {}
             changed = op.get("history_before", {})

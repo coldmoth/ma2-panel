@@ -3,12 +3,12 @@ import json
 import math
 import re
 
-SIMPLE = {"scene_go", "scene_off", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "blackout", "master", "page_go", "halt", "resume"}
+SIMPLE = {"scene_fader", "scene_go", "scene_off", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "blackout", "master", "page_go", "halt", "resume"}
 FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear", "programmer_clear", "store_scene", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_new", "show_save",
         "nudge", "jog", "aim", "move_start", "move", "zoom", "focus", "strobe", "preset_save", "preset_go", "preset_delete",
         "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
         "truss_save", "truss_delete",
-        "bpm_set", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "scene_kind_set",
+        "bpm_set", "scene_flash_start", "scene_flash_stop", "scene_flash_ping", "scene_kind_set", "scene_reorder",
         "chaser_create", "chaser_update", "chaser_generate",
         "chaser_draft_start", "chaser_draft_capture", "chaser_draft_add_scene",
         "chaser_draft_remove_step", "chaser_draft_preview", "chaser_draft_cancel", "chaser_draft_commit",
@@ -17,7 +17,7 @@ FULL = {"scene_fade", "select_group", "select_fixtures", "dim", "color", "clear"
         "ma2_group_go", "ma2_preset_go", "group_store_ma2", "plan_copy", "dmx_map", "undo",
         "scene_slot_find", "scene_slot_cancel", "rdm_list", "rdm_link", "rdm_identify", "patch_plan", "patch_apply", "import_confirm_merge",
         "rdm_prepare", "rdm_start", "rdm_stop", "rdm_check", "blackout_clear"}
-SLIDERS = {"master", "dim", "color", "move", "jog", "zoom", "focus", "strobe", "focus_follow"}
+SLIDERS = {"scene_fader", "master", "dim", "color", "move", "jog", "zoom", "focus", "strobe", "focus_follow"}
 # Lines built from the plan's fixture and executor numbers: refused while the desk has another show open.
 # Blackout, Master, page change and Stop stay available.
 PLAN_WRITES = (SLIDERS - {"master"}) | {"select_group", "select_fixtures", "store_scene", "nudge", "aim", "move_start", "preset_go",
@@ -33,7 +33,7 @@ PLAN_WRITES = (SLIDERS - {"master"}) | {"select_group", "select_fixtures", "stor
 LINK_REQUIRED = PLAN_WRITES | {"master", "bpm_set", "blackout", "page_go", "clear", "programmer_clear", "patch_apply", "rdm_identify", "show_save", "show_load", "show_new", "undo"}
 READINESS_ACTIONS = {
     "view": {"show_status", "shows_list"},
-    "plan": {"group_save", "group_delete", "layout_save", "hall_save", "fixture_flag", "scene_fade", "scene_kind_set",
+    "plan": {"group_save", "group_delete", "layout_save", "hall_save", "fixture_flag", "scene_fade", "scene_kind_set", "scene_reorder",
              "preset_save", "preset_delete", "focus_marker_save", "focus_marker_delete",
              "focus_marker_calibrate", "focus_marker_predict",
              "truss_save", "truss_delete",
@@ -385,7 +385,7 @@ def build(action: dict, cfg: dict) -> list[str]:
     if a in ("halt", "resume", "clear", "programmer_clear", "undo", "blackout_clear", "layout_save", "fixtures_fetch", "show_identify", "show_bind", "show_open_plan", "shows_list", "show_load", "show_new", "show_save", "move_start", "move", "preset_save", "preset_go",
              "preset_delete", "focus_marker_save", "focus_marker_delete", "focus_marker_calibrate", "focus_marker_predict", "focus_marker_go", "focus_follow",
              "truss_save", "truss_delete",
-             "scene_flash_ping", "scene_kind_set", "chaser_create", "chaser_update",
+             "scene_flash_ping", "scene_kind_set", "scene_reorder", "chaser_create", "chaser_update",
              "group_save", "group_delete", "beam_home", "beam_invert",
              "scene_create", "scenes_import", "page_save", "scene_rename", "scene_delete", "hall_save", "fixture_flag", "plan_copy"):
         return []
@@ -403,6 +403,9 @@ def build(action: dict, cfg: dict) -> list[str]:
         verb = "Flash" if mode == "flash" else "Temp"
         edge = "On" if a == "scene_flash_start" else "Off"
         return [f"{verb} {edge} Executor {scene['exec']}"]
+    if a == "scene_fader":
+        scene = find(cfg["scenes"], action.get("id"))
+        return [f"Executor {scene['exec']} At {_value(action, "v")}"]
     if a == "page_go":
         return [f"Page {page_number(action)}"]
     if a in ("scene_go", "scene_off", "store_scene"):

@@ -1,5 +1,7 @@
 import { BridgeError } from "./errors.mjs";
 
+export const sceneLaunchAction = (s, active) => (s.kind || "scene") === "layer" && active === true ? "scene_off" : "scene_go";
+export const groupPlaybackScenes = scenes => ["scene", "layer", "flash", "chaser"].map(kind => ({key: kind, kind, scenes: scenes.filter(s => (s.kind || "scene") === kind)})).filter(g => g.scenes.length);
 const issue = (code) => ({ code });
 const deskName = (status) => status?.ma2 === "logged_in" && status.show?.source === "ma2" ? status.show.name : null;
 export const deskOnline = (status) => status?.ma2 === "logged_in" && !status.halted && !status.recovering;
@@ -8,6 +10,26 @@ class PlanChangedError extends BridgeError {
   constructor() {
     super({ code: "plan_context_changed" });
   }
+}
+
+const SLIDER_ACTIONS = new Set([
+  "scene_fader",
+  "master",
+  "dim",
+  "color",
+  "move",
+  "jog",
+  "zoom",
+  "focus",
+  "strobe",
+  "focus_follow",
+]);
+
+export function isSupersededSliderReply(action, message) {
+  if (!SLIDER_ACTIONS.has(action) || !message || message.ok) return false;
+  if (message.outcome != null && message.outcome !== "failed") return false;
+  if (Array.isArray(message.command_evidence) && message.command_evidence.length > 0) return false;
+  return message.err === "заменено более новым значением до отправки";
 }
 
 export class BridgeClient {
@@ -23,6 +45,7 @@ export class BridgeClient {
       chaserDraft: null,
       dimSent: null,
       masterEvidence: {quality:"unknown"},
+      faders: {},
       shown: {},
       live: {},
       running: {},
@@ -154,6 +177,7 @@ export class BridgeClient {
       blackoutPending: false,
       simulation: {},
       selecting: false,
+      faders: {},
       shown: {},
       live: {},
       running: {},
@@ -192,7 +216,7 @@ export class BridgeClient {
       this.receipts = { values_meta: new Map(), running_meta: new Map() };
     }
     const patch = localPlanChanged
-      ? { running: {}, running_meta: {}, feedback: null, error: null, simulation: {}, sceneSlot: null, chaserDraft: null }
+      ? { faders: {}, running: {}, running_meta: {}, feedback: null, error: null, simulation: {}, sceneSlot: null, chaserDraft: null }
       : {};
     if (message.simulation && this.state.status?.mock === true)
       patch.simulation = message.simulation;
@@ -219,6 +243,7 @@ export class BridgeClient {
         this.selectionSyncPromise = null;
         Object.assign(patch, {
           simulation: {},
+          faders: {},
           ...(switchedShow ? { selected: [] } : {}),
           selecting: false,
           live: {},
@@ -280,6 +305,7 @@ export class BridgeClient {
       for (const key of ["shown", "live", "master", "tracked", "values_meta", "bpm"])
         if (key in message) patch[key] = message[key];
     }
+    if (message.faders && Object.getPrototypeOf(message.faders) === Object.prototype) patch.faders = { ...(patch.faders ?? this.state.faders), ...message.faders };
     if (typeof message.speed_master === "string" && message.speed_master)
       patch.speedMaster = message.speed_master;
     if (Array.isArray(message.flashing))
@@ -386,6 +412,10 @@ export class BridgeClient {
         } else if (message.ok && !uncertain) {
           this.publish({ skippedOff: [] });
         }
+      }
+      if (isSupersededSliderReply(p.a, message)) {
+        p.resolve({ ...message, superseded: true });
+        return;
       }
       if (!message.ok || uncertain) this.invalidateRequest(message.request_id);
       else this.markAckedRequest(message.request_id);
@@ -615,3 +645,21 @@ export class BridgeClient {
   }
 }
 export const bridge = new BridgeClient();
+
+export function deskBankCount(total, size = 8) { return Math.max(1, Math.ceil(Math.max(0, total) / Math.max(1, size))); }
+export function sliceDeskBank(items, bankIndex, size = 8) {
+  size = Math.max(1, Math.floor(size));
+  const index = Math.max(0, Math.min(deskBankCount(items.length, size) - 1, Math.floor(bankIndex) || 0));
+  return Array.from({ length: size }, (_, i) => items[index * size + i] ?? null);
+}
+
+export function reorderSceneIds(allScenes, visibleIds, sceneId, delta) {
+  const index = visibleIds.indexOf(sceneId);
+  const neighbor = index + delta;
+  if (index < 0 || !Number.isInteger(delta) || neighbor < 0 || neighbor >= visibleIds.length || neighbor === index) return null;
+  const ids = allScenes.map((scene) => scene.id);
+  const a = ids.indexOf(sceneId), b = ids.indexOf(visibleIds[neighbor]);
+  if (a < 0 || b < 0) return null;
+  [ids[a], ids[b]] = [ids[b], ids[a]];
+  return ids;
+}

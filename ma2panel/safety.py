@@ -255,6 +255,10 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
     def guard(line: str):
         if not line or line != line.strip() or "\n" in line or "\r" in line:
             return "пустая или многострочная команда"
+        if m := re.fullmatch(rf"Executor (\d+\.\d+) At ({NUM})", line):
+            return None if float(m[2]) <= 100 and (safety["mode"] == "full" or m[1] in execs) else "фейдер вне разрешённой области"
+        if re.match(r"(?i)executor\s+\S+\s+at\b", line):
+            return "недопустимый фейдер"
         # Check privileged families before full mode or extra_allowed_regex can allow them.
         low = line.lower()
         if low.startswith('lua'):

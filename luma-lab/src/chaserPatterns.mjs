@@ -374,3 +374,24 @@ export function buildGroupPatternSteps(
 
   return { steps, previewFrames, scopeIds: allScope };
 }
+
+export function hexToPercentRgb(hex) {
+  if (typeof hex !== "string" || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex)) return [100, 100, 100];
+  const h = hex.slice(1);
+  const full = h.length === 3 ? [...h].map(c => c + c).join("") : h;
+  return [0, 2, 4].map(i => Math.round(parseInt(full.slice(i, i + 2), 16) * 100 / 255));
+}
+
+export function moveColorItem(list, index, delta) {
+  const copy = Array.isArray(list) ? [...list] : [];
+  const target = index + delta;
+  if (!Number.isInteger(index) || !Number.isInteger(delta) || index < 0 || index >= copy.length || target < 0 || target >= copy.length) return copy;
+  copy.splice(target, 0, copy.splice(index, 1)[0]);
+  return copy;
+}
+
+export function buildColorMatrixPreview(pattern, colors, fixtureCount = 6) {
+  const count = Number.isFinite(fixtureCount) ? Math.max(0, Math.min(8, Math.floor(fixtureCount))) : 6;
+  const ids = Array.from({ length: count }, (_, i) => i + 1);
+  return buildColorPatternSteps(ids, { pattern, colors, includeDim: true, dimLevel: 100 }).previewFrames.slice(0, 6).map(frame => ids.map(id => frame[id]?.rgb || [100, 100, 100]));
+}

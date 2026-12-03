@@ -1,3 +1,4 @@
+import ScenesDesk from "./ScenesDesk.jsx";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import React, { useEffect, useId, useRef, useState } from "react";
@@ -8,9 +9,9 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Popover } from "@astryxdesign/core/Popover";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { Action, Range, Empty, Modal } from "./ui.jsx";
+import { Action, Range, Empty, Modal, useStored } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
-import { bridge } from "./client.mjs";
+import { bridge, sceneLaunchAction, groupPlaybackScenes } from "./client.mjs";
 import { sceneActive } from "./model.mjs";
 import { ChaserBuilderModal, useFlashHold } from "./ChaserBuilderModal.jsx";
 export { ChaserBuilderModal };
@@ -176,7 +177,9 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
     </div>
   );
 }
-function SceneCardSettings({ scene, disabled }) {
+export const SCENE_COLOR_SWATCHES = ["#f6b76c", "#ff5e77", "#ff6aa5", "#ad79ff", "#6e91ff", "#3ccbb1", "#4ad97b", "#e8edf8"];
+
+export function SceneCardSettings({ scene, disabled }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -215,7 +218,7 @@ function SceneCardSettings({ scene, disabled }) {
       alignment="end"
       presentation="popover"
       padding={3}
-      width={236}
+      width={320}
       label={t("scenes.cardSettings")}
       className="scene-settings-popover"
       content={
@@ -242,10 +245,12 @@ function SceneCardSettings({ scene, disabled }) {
                 isDisabled={disabled || !!kindBlock}
               >
                 <SegmentedControlItem value="scene" label={t("scenes.kindScene")} />
+                <SegmentedControlItem value="layer" label={t("scenes.kindLayer")} />
                 <SegmentedControlItem value="flash" label="Flash" />
                 <SegmentedControlItem value="chaser" label={t("scenes.kindChaser")} />
               </SegmentedControl>
             </div>
+            <div className="scene-settings-row"><span>{t("scenes.colorTag")}</span><div className="scene-color-swatches">{["", ...SCENE_COLOR_SWATCHES].map(color => <button key={color} type="button" className="scene-color-swatch" style={color ? { background: color } : undefined} aria-label={color || t("scenes.colorAuto")} title={color || t("scenes.colorAuto")} aria-pressed={(scene.color || "") === color} disabled={disabled || !!kindBlock} onClick={() => updateKind({ color })}>{!color && "A"}</button>)}</div></div>
             <div className="scene-settings-row">
               <span>{t("scenes.flashModeLabel")}</span>
               <SegmentedControl
@@ -286,7 +291,8 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
   const goBlock = bridge.blockReason("scene_go"),
     offBlock = bridge.blockReason("scene_off"),
     flashBlock = bridge.blockReason("scene_flash_start"),
-    chaserUpdateBlock = bridge.blockReason("chaser_update");
+    chaserUpdateBlock = bridge.blockReason("chaser_update"),
+    unusedBlock = null;
   async function run(a, scene) {
     if (a === "scene_off") {
       if (stopping.has(scene.id)) return;
@@ -357,7 +363,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
               data-scene-kind="flash"
               data-scene-id={scene.id}
               className={`scene-card is-flash ${flashing ? "active is-flashing" : ""}`}
-              style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
+              style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
             >
               <button
                 type="button"
@@ -430,15 +436,15 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
             key={scene.id}
             data-scene-kind={kind}
             data-scene-id={scene.id}
-            className={`scene-card ${kind === "chaser" ? "is-chaser" : ""} ${active === true ? "active" : ""} ${flashing ? "is-flashing" : ""}`}
-            style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
+            className={`scene-card ${kind === "chaser" ? "is-chaser" : kind === "layer" ? "is-layer" : ""} ${active === true ? "active" : ""} ${flashing ? "is-flashing" : ""}`}
+            style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
           >
             <button
               type="button"
               className="scene-launch"
-              disabled={!!goBlock || pending !== null}
+              disabled={!!(sceneLaunchAction(scene, active) === "scene_off" ? offBlock : goBlock) || pending !== null}
               aria-label={t("scenes.play", { name: label })}
-              onClick={() => run("scene_go", scene)}
+              onClick={() => run(sceneLaunchAction(scene, active), scene)}
               title={errorMessage(goBlock, t) ?? t("scenes.executorHint", { executor: scene.exec })}
             >
               <div className="scene-art">
@@ -480,6 +486,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
                   ))}
                 </svg>
                 {slot > 0 && <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
+                {kind === "layer" && <span className="scene-kind-chip layer"><Icon name="layers" size={11} />{t("scenes.kindLayer")}</span>}
                 {kind === "chaser" && (
                   <span className="scene-kind-chip chaser">
                     <Icon name="repeat" size={11} />
@@ -759,7 +766,9 @@ export function HallScenesPanel({
                 ? ["#ffb84d", "#ff6b35"]
                 : kind === "chaser"
                   ? ["#38d6c4", "#7b61ff"]
-                  : colors[i % colors.length];
+                  : kind === "layer"
+                    ? ["#4cc9f0", "#4361ee"]
+                    : colors[i % colors.length];
             const slot = slots.indexOf(scene.id) + 1;
             const label = scene.label || t("scenes.unnamed", { index: i + 1 });
 
@@ -771,7 +780,7 @@ export function HallScenesPanel({
                   data-hall-scene={scene.id}
                   data-scene-kind="flash"
                   className={`hall-scene-tile is-flash ${flashing ? "active is-flashing" : ""}`}
-                  style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
+                  style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
                   disabled={Boolean(flashBlock)}
                   aria-pressed={flashing}
                   aria-label={`${label} · ${t("scenes.flashHold")}`}
@@ -832,14 +841,14 @@ export function HallScenesPanel({
             return (
               <div
                 key={scene.id}
-                className={`hall-scene-tile-wrap ${kind === "chaser" ? "is-chaser" : ""} ${flashing ? "is-flashing" : ""}`}
-                style={{ "--scene-a": palette[0], "--scene-b": palette[1] }}
+                className={`hall-scene-tile-wrap ${kind === "chaser" ? "is-chaser" : kind === "layer" ? "is-layer" : ""} ${flashing ? "is-flashing" : ""}`}
+                style={{ "--scene-a": palette[0], "--scene-b": palette[1], ...(scene.color ? { "--scene-accent": scene.color } : {}) }}
               >
                 <button
                   type="button"
                   data-hall-scene={scene.id}
                   data-scene-kind={kind}
-                  className={`hall-scene-tile ${kind === "chaser" ? "is-chaser" : ""} ${isLive ? "active" : ""} ${isStopping ? "stopping" : ""} ${flashing ? "is-flashing" : ""}`}
+                  className={`hall-scene-tile ${kind === "chaser" ? "is-chaser" : kind === "layer" ? "is-layer" : ""} ${isLive ? "active" : ""} ${isStopping ? "stopping" : ""} ${flashing ? "is-flashing" : ""}`}
                   disabled={disabled}
                   aria-pressed={isLive}
                   aria-label={isLive ? t("scenes.stopName", { name: label }) : t("scenes.play", { name: label })}
@@ -852,6 +861,8 @@ export function HallScenesPanel({
                   <div className="hall-scene-tile-top">
                     {kind === "chaser" ? (
                       <Icon name="repeat" size={12} className="hall-scene-kind-icon chaser" />
+                    ) : kind === "layer" ? (
+                      <Icon name="layers" size={12} className="hall-scene-kind-icon layer" />
                     ) : (
                       <span className="hall-scene-dot" aria-hidden="true" />
                     )}
@@ -982,6 +993,7 @@ export function RecordSceneModal({ state, onClose }) {
   const storePages = [...new Set(storeExecs.map((ex) => Number(String(ex).split(".")[0])).filter((n) => Number.isInteger(n) && n >= 1 && n <= 999))].sort((a, b) => a - b);
   const defaultPage = storePages[0] || Number(state.config?.pages?.[0]?.n) || 1;
   const [name, setName] = useState("");
+  const [kind, setKind] = useState("scene");
   const [page, setPage] = useState(defaultPage);
   const [onlySelected, setOnlySelected] = useState(false);
   const [requestId, setRequestId] = useState(null);
@@ -1069,6 +1081,7 @@ export function RecordSceneModal({ state, onClose }) {
     const offerPage = Number(String(slot.exec).split(".")[0]) || pageInt;
     const payload = {
       a: "scene_create",
+      ...(kind !== "scene" ? { kind } : {}),
       label: trimmedName,
       page: offerPage,
       exec: slot.exec,
@@ -1152,6 +1165,7 @@ export function RecordSceneModal({ state, onClose }) {
             />
           </div>
         </div>
+        <SegmentedControl value={kind} onChange={setKind} label={t("scenes.kindLabel")} layout="fill" size="sm"><SegmentedControlItem value="scene" label={t("scenes.kindScene")} /><SegmentedControlItem value="layer" label={t("scenes.kindLayer")} /><SegmentedControlItem value="flash" label="Flash" /></SegmentedControl>
         <div className="record-scene-grid">
           <label htmlFor={nameId}>
             <span>{t("scenes.recordName")}</span>
@@ -1242,6 +1256,7 @@ export function RecordSceneModal({ state, onClose }) {
 export default function Scenes({ state, slots, onRecord, onCreateChaser, onClassicEditor, onShortcuts }) {
   const { t } = useLanguage();
   const [filter, setFilter] = useState("all");
+  const [viewMode, setViewMode] = useStored("scenesViewMode", "cards");
   const recordBlock = bridge.blockReason("scene_slot_find") || bridge.blockReason("scene_create");
   const chaserBlock = bridge.blockReason("scene_slot_find") || bridge.blockReason("chaser_create");
   const allScenes = state.config?.scenes || [];
@@ -1284,7 +1299,7 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
           )}
         </div>
       </div>
-      <LiveSceneBar state={state} slots={slots} persistent />
+      {viewMode === "cards" && <LiveSceneBar state={state} slots={slots} persistent />}
       <div className="scenes-toolbar-row">
         <SegmentedControl
           value={filter}
@@ -1294,10 +1309,13 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
         >
           <SegmentedControlItem value="all" label={t("scenes.filterAll")} />
           <SegmentedControlItem value="scene" label={t("scenes.filterScenes")} />
+          <SegmentedControlItem value="layer" label={t("scenes.filterLayers")} />
           <SegmentedControlItem value="chaser" label={t("scenes.filterChasers")} />
           <SegmentedControlItem value="flash" label={t("scenes.filterFlash")} />
         </SegmentedControl>
+        <SegmentedControl value={viewMode} onChange={setViewMode} label={t("scenes.viewLabel")} size="sm"><SegmentedControlItem value="cards" label={t("scenes.viewCards")} /><SegmentedControlItem value="desk" label={t("scenes.viewDesk")} /></SegmentedControl>
       </div>
+      {viewMode === "desk" ? <ScenesDesk state={state} filter={filter} /> : <>
       <div className="scene-fade">
         <Range
           label={t("scenes.fade")}
@@ -1316,7 +1334,8 @@ export default function Scenes({ state, slots, onRecord, onCreateChaser, onClass
           {t("scenes.fadeHint")}
         </p>
       </div>
-      <SceneCards state={state} slots={slots} filter={filter} full />
+      {filter === "all" && groupPlaybackScenes(allScenes).length > 1 ? groupPlaybackScenes(allScenes).map(group => <section className="scenes-group" key={group.key}><div className="scenes-group-head"><h3>{t({ scene: "scenes.filterScenes", layer: "scenes.filterLayers", flash: "scenes.filterFlash", chaser: "scenes.filterChasers" }[group.kind])}</h3><Badge variant="neutral" label={String(group.scenes.length)} /></div><SceneCards state={state} slots={slots} filter={group.kind} full /></section>) : <SceneCards state={state} slots={slots} filter={filter} full />}
+      </>}
     </>
   );
 }

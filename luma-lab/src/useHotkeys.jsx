@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import { bridge } from "./client.mjs";
-import { blackoutKey, supports } from "./model.mjs";
+import { bridge, sceneLaunchAction } from "./client.mjs";
+import { blackoutKey, supports, sceneActive } from "./model.mjs";
 const layerSelector = 'dialog[open], details[data-shortcut-layer][open], [data-shortcut-layer]:not(details)';
 const editingSelector = 'input, textarea, select, iframe, details[open], [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], [role="spinbutton"], [role="separator"]';
 const ownsFocus = target => target?.isContentEditable || target?.closest?.(editingSelector);
@@ -202,7 +202,7 @@ export default function useHotkeys(options) {
               });
             }
           } else {
-            act({ a: "scene_go", id: scene.id, scene_identity: scene.identity, config_revision: state.config.revision });
+            act({ a: sceneLaunchAction(scene, sceneActive(state, scene.id)), id: scene.id, scene_identity: scene.identity, config_revision: state.config.revision });
           }
         } else if (invalidSlots[index]) {
           e.preventDefault();

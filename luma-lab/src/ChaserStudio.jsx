@@ -18,6 +18,9 @@ import {
   DEFAULT_COLOR_SWATCHES,
   autoOrderFixtures,
   buildColorPatternSteps,
+  buildColorMatrixPreview,
+  hexToPercentRgb,
+  moveColorItem,
   buildDimmerPatternSteps,
   buildGroupPatternSteps,
   moveOrderItem,
@@ -154,7 +157,8 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
     DEFAULT_COLOR_SWATCHES[0],
     DEFAULT_COLOR_SWATCHES[5],
   ]);
-  const [includeDim, setIncludeDim] = useState(false);
+  const [includeDim, setIncludeDim] = useState(true);
+  const [customColor, setCustomColor] = useState("#ff44aa");
   const [colorDimLevel, setColorDimLevel] = useState(100);
   const [pickedGroups, setPickedGroups] = useState(() =>
     hallGroups.slice(0, 2).map((g) => g.id),
@@ -1156,82 +1160,34 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
                     </button>
                   ))}
                 </div>
+                <p className="chaser-color-help">{t(({ all: "chaser.patColorAllDesc", odd_even: "chaser.patColorOddEvenDesc", wave: "chaser.patColorWaveDesc", shift: "chaser.patColorShiftDesc" })[colorPattern])}</p>
+                {pickedColors.length < 2 ? <small>{t("chaser.needColors")}</small> : (() => {
+                  const count = state.selected.length ? Math.min(8, state.selected.length) : 6;
+                  const matrix = buildColorMatrixPreview(colorPattern, pickedColors, count);
+                  const active = stepIndexAtBeat(previewBeat, generated.previewFrames.length || matrix.length, direction);
+                  return <div className="chaser-color-matrix" data-chaser-color-matrix="">
+                    <div className="chaser-matrix-row"><span />{Array.from({ length: count }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
+                    {matrix.map((row, i) => <div key={i} className={`chaser-matrix-row ${previewPlaying && i === active ? "active" : ""}`}><span>#{i + 1}</span>{row.map((rgb, j) => <i key={j} style={{ background: rgbToHex(rgb) }} />)}</div>)}
+                  </div>;
+                })()}
                 <div className="chaser-color-builder">
-                  <div className="chaser-swatch-picker">
-                    <span className="chaser-micro-label">{t("chaser.pickColorsHint")}</span>
-                    <div className="chaser-swatch-row">
-                      {DEFAULT_COLOR_SWATCHES.map((sw) => (
-                        <button
-                          key={sw.id}
-                          type="button"
-                          className="chaser-swatch"
-                          style={{ "--sw": rgbToHex(sw.rgb) }}
-                          disabled={pickedColors.length >= 8}
-                          title={sw.label}
-                          aria-label={sw.label}
-                          onClick={() => setPickedColors((prev) => [...prev, sw])}
-                        />
-                      ))}
-                      {ma2ColorPresets.slice(0, 8).map((pr) => (
-                        <button
-                          key={`4.${pr.n}`}
-                          type="button"
-                          className="chaser-mini-btn"
-                          disabled={pickedColors.length >= 8}
-                          onClick={() =>
-                            setPickedColors((prev) => [
-                              ...prev,
-                              { id: `p-${pr.n}`, label: pr.name || `4.${pr.n}`, preset: `4.${pr.n}`, rgb: [100, 100, 100] },
-                            ])
-                          }
-                        >
-                          + {pr.name || `4.${pr.n}`}
-                        </button>
-                      ))}
-                    </div>
+                  <div data-chaser-color-queue="">
+                    <div className="chaser-queue-heading"><strong>{t("chaser.colorQueue", { count: pickedColors.length })}</strong><button type="button" className="chaser-mini-btn" disabled={!pickedColors.length} onClick={() => setPickedColors([])}>{t("chaser.clearQueue")}</button></div>
+                    <small>{t("chaser.colorQueueHint")}</small>
+                    <div className="chaser-order-chips">{pickedColors.map((c, idx) => <div key={`${c.id}-${idx}`} className="chaser-order-chip">
+                      <span className="chaser-order-chip-main"><span className="chaser-order-num">{idx + 1}</span><i className="chaser-color-dot" style={{ background: rgbToHex(c.rgb || [100, 100, 100]) }} /><span className="chaser-order-label">{!c.preset && !c.custom && DEFAULT_COLOR_SWATCHES.some(sw => sw.id === c.id) ? t(`chaser.swatch.${c.id}`) : c.label}</span></span>
+                      <button type="button" className="chaser-chip-act" aria-label={t("chaser.moveColorLeft")} disabled={idx === 0} onClick={() => setPickedColors(prev => moveColorItem(prev, idx, -1))}>←</button>
+                      <button type="button" className="chaser-chip-act" aria-label={t("chaser.moveColorRight")} disabled={idx === pickedColors.length - 1} onClick={() => setPickedColors(prev => moveColorItem(prev, idx, 1))}>→</button>
+                      <button type="button" className="chaser-chip-act danger" aria-label={t("chaser.removeColor")} onClick={() => setPickedColors(prev => prev.filter((_, i) => i !== idx))}>×</button>
+                    </div>)}</div>
                   </div>
-                  <div className="chaser-picked-colors">
-                    <span className="chaser-micro-label">
-                      {t("chaser.colorsPicked", { count: pickedColors.length })}
-                    </span>
-                    <div className="chaser-order-chips">
-                      {pickedColors.map((c, idx) => (
-                        <div key={`${c.id}-${idx}`} className="chaser-order-chip">
-                          <span className="chaser-order-chip-main">
-                            <span className="chaser-order-num">{idx + 1}</span>
-                            <i className="chaser-color-dot" style={{ background: rgbToHex(c.rgb || [100, 100, 100]) }} />
-                            <span className="chaser-order-label">{c.label}</span>
-                          </span>
-                          <button
-                            type="button"
-                            className="chaser-chip-act danger"
-                            onClick={() => setPickedColors((prev) => prev.filter((_, i) => i !== idx))}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+                  <div><strong>{t("chaser.addColor")}</strong><div className="chaser-color-options">{DEFAULT_COLOR_SWATCHES.map(sw => <button key={sw.id} type="button" className="chaser-mini-btn chaser-color-option" disabled={pickedColors.length >= 8} onClick={() => setPickedColors(prev => [...prev, sw])}><i style={{ background: rgbToHex(sw.rgb) }} />+ {t(`chaser.swatch.${sw.id}`)}</button>)}</div>
+                    <div className="chaser-custom-color"><label>{t("chaser.customColor")} <input type="color" value={customColor} onChange={e => setCustomColor(e.target.value)} /></label><Button size="sm" variant="secondary" label={t("chaser.addCustom")} isDisabled={pickedColors.length >= 8} onClick={() => setPickedColors(prev => [...prev, { id: `custom-${Date.now()}`, label: customColor.toUpperCase(), rgb: hexToPercentRgb(customColor), custom: true }])} /></div>
+                    {ma2ColorPresets.length > 0 && <><small>{t("chaser.ma2Presets")}</small><div className="chaser-color-options">{ma2ColorPresets.map(pr => <button key={pr.n} type="button" className="chaser-mini-btn" disabled={pickedColors.length >= 8} onClick={() => setPickedColors(prev => [...prev, { id: `p-${pr.n}`, label: pr.name || `4.${pr.n}`, preset: `4.${pr.n}`, rgb: [100, 100, 100] }])}>+ {pr.name || `4.${pr.n}`}</button>)}</div></>}
                   </div>
-                  <div className="chaser-color-dim-opt">
-                    <CheckboxInput
-                      label={t("chaser.includeDim")}
-                      value={includeDim}
-                      onChange={setIncludeDim}
-                    />
-                    {includeDim ? (
-                      <Range
-                        label={t("chaser.activeLevel")}
-                        value={colorDimLevel}
-                        min={10}
-                        max={100}
-                        step={5}
-                        suffix="%"
-                        onCommit={setColorDimLevel}
-                      />
-                    ) : (
-                      <small className="muted">{t("chaser.colorOnlyHint")}</small>
-                    )}
+                  <div className="chaser-color-dim-opt"><SegmentedControl size="sm" layout="fill" label={t("chaser.includeDim")} value={includeDim ? "color_dim" : "color_only"} onChange={v => setIncludeDim(v === "color_dim")}><SegmentedControlItem value="color_only" label={t("chaser.colorOnlyMode")} /><SegmentedControlItem value="color_dim" label={t("chaser.colorDimMode")} /></SegmentedControl>
+                    <small>{t(includeDim ? "chaser.colorDimHint" : "chaser.colorOnlyHint")}</small>
+                    {includeDim && <Range label={t("chaser.activeLevel")} value={colorDimLevel} min={10} max={100} step={5} suffix="%" onCommit={setColorDimLevel} />}
                   </div>
                 </div>
               </div>

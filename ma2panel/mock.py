@@ -71,6 +71,7 @@ class MockMA2:
         self.transitions = {}
         self.clock = time.monotonic
         self.running: set[str] = set()
+        self.exec_levels: dict[str, float] = {}
         self.port = 0
         self._writers: set[asyncio.StreamWriter] = set()
         # MA2_MOCK_REAL=1: answer like the hall console (onPC 3.9.60.68, show "big room v2", probe 2026-10-18)
@@ -89,7 +90,11 @@ class MockMA2:
         for ex in list(self.running):
             transition = self.transitions.get(ex)
             if not transition:
-                values.update(copy.deepcopy(self.cues.get(ex, {}).get(1, {})))
+                cue = copy.deepcopy(self.cues.get(ex, {}).get(1, {}))
+                for attrs in cue.values():
+                    if "dim" in attrs:
+                        attrs["dim"] *= self.exec_levels.get(ex, 100.0) / 100
+                values.update(cue)
                 continue
             start, duration, origin, target, releasing, order = transition
             ratio = min(1, max(0, (self.clock() - start) / duration)) if duration else 1
@@ -103,7 +108,7 @@ class MockMA2:
                     old = origin.get(fid, {}).get(attr, 0)
                     key = (fid, attr)
                     if key not in priorities or priorities[key] <= order:
-                        values.setdefault(fid, {})[attr] = old + (value - old) * ratio
+                        values.setdefault(fid, {})[attr] = (old + (value - old) * ratio) * (self.exec_levels.get(ex, 100.0) / 100 if attr == "dim" else 1)
                         priorities[key] = order
         for fid, attrs in self.programmer.items():
             values.setdefault(fid, {}).update(attrs)
@@ -524,6 +529,8 @@ class MockMA2:
         if m := re.fullmatch(r'SpecialMaster 2\.1 At (\d+(?:\.\d+)?)', text):
             self.grand_master = float(m[1])
             self.sim_master = self.grand_master
+        if m := re.fullmatch(r"Executor (\d+\.\d+) At (\d+(?:\.\d+)?)", text):
+            self.exec_levels[m[1]] = float(m[2])
         if m := re.fullmatch(r'Masterfade (\d+(?:\.\d+)?) Executor (\d+\.\d+)', text):
             self.off_times[m[2]] = float(m[1])
         if m := re.fullmatch(r'Fixture (\d+(?: \+ \d+)*)', text):
@@ -602,6 +609,7 @@ class MockMA2:
                     if not self.off_times.get(ex, 0): self.running.discard(ex)
         if m := re.match(r"Delete Executor (\d+\.\d+)(?: /NC)?", text):
             ex = m[1]
+            self.exec_levels.pop(ex, None)
             self.rows.pop(ex, None)
             self.cues.pop(ex, None)
             self.chaser_execs.pop(ex, None)

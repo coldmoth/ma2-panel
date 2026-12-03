@@ -2,6 +2,7 @@
 import errno
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from .commands import ActionError, patch_rows, validate_hall, validate_height_z, validate_truss_t, validate_trusses
@@ -108,8 +109,10 @@ def validate_auto_plan(data, prepared):
         require(string_fields(group, ("label",)), "groups.label")
     for scene in rows("scenes", "id", named):
         require(string_fields(scene, ("label",)), "scenes.label")
+        if scene.get("color") is not None:
+            require(isinstance(scene["color"], str) and re.fullmatch(r"#[0-9a-fA-F]{6}", scene["color"]) is not None, "scenes.color")
         if scene.get("kind") is not None:
-            require(scene["kind"] in ("scene", "chaser", "flash"), "scenes.kind")
+            require(scene["kind"] in ("scene", "layer", "chaser", "flash"), "scenes.kind")
         if scene.get("flash_mode") is not None:
             require(scene["flash_mode"] in ("temp", "flash"), "scenes.flash_mode")
         if scene.get("chaser") is not None:
