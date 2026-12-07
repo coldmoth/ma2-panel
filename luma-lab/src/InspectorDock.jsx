@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BottomSheet } from "@astryxdesign/core/BottomSheet";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { Button } from "@astryxdesign/core/Button";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -13,7 +14,7 @@ export function useInspectorSize() {
   const [preferred, setPreferred] = useStored("inspectorWidth", 380);
   const [geometry, setGeometry] = useState({
     side: true,
-    viewport: 1440,
+    viewport: typeof window === "undefined" ? 1440 : window.innerWidth,
     limits: { min: 280, max: 640 },
   });
 
@@ -143,6 +144,7 @@ export default function InspectorDock({
       >
         <InspectorResizer size={size} />
         <div className="dock-switcher-bar" inert={selectionEditing || undefined}>
+          <div className="dock-switcher-row">
           <SegmentedControl
             value={sideTab}
             onChange={setSideTab}
@@ -162,7 +164,8 @@ export default function InspectorDock({
               icon={<Icon name="scenes" size={14} />}
             />
           </SegmentedControl>
-          <button type="button" className="dock-pin-btn" aria-pressed={dockPinned} title={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} aria-label={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} onClick={() => setDockPinned(!dockPinned)}><Icon name="pin" size={14} /></button>
+          <IconButton className="dock-pin-btn" variant={dockPinned ? "secondary" : "ghost"} size="sm" aria-pressed={dockPinned} label={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} tooltip={t(dockPinned ? "inspector.unpinTab" : "inspector.pinTab")} icon={<Icon name="pin" size={15} />} onClick={() => setDockPinned(!dockPinned)} />
+          </div>
           {sideTab === "scenes" && hasSelection && (
             <button
               type="button"

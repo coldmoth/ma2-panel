@@ -96,6 +96,8 @@ async def confirm_manual_scene(send, ex):
     # Executor handles expose only No./Name on onPC 3.9.63.11. Its playback
     # options are in List Executor; a missing/ambiguous field is not a default.
     profile = await send(f'List Executor {ex}')
+    if re.search(r'no objects? found|nothing found|object does not exist|error\s*#14', profile, re.I):
+        raise ActionError(f'Слот Executor {ex} отсутствует в текущем шоу MA2 (возможно, шоу не было сохранено после записи)', code='scene_missing_on_desk', params={'executor': ex})
     cleaned_raw = [re.sub(r'^(?:\s*\[[^\]]*\]>\s*)+', '', line) for line in profile.splitlines()]
     raw_rows = [line for line in cleaned_raw if re.match(rf'^\s*(?:Exec|Executor)\s+{re.escape(ex)}\s', line)]
     rows = [line.strip() for line in raw_rows]
@@ -114,6 +116,8 @@ async def confirm_manual_scene(send, ex):
 
 async def confirm_chaser_scene(send, ex):
     profile = await send(f'List Executor {ex}')
+    if re.search(r'no objects? found|nothing found|object does not exist|error\s*#14', profile, re.I):
+        raise ActionError(f'Слот Executor {ex} отсутствует в текущем шоу MA2 (возможно, шоу не было сохранено после записи)', code='scene_missing_on_desk', params={'executor': ex})
     lines = [re.sub(r'^(?:\s*\[[^\]]*\]>\s*)+', '', line) for line in profile.splitlines()]
     rows = [line for line in lines if re.match(rf'^\s*(?:Exec|Executor)\s+{re.escape(ex)}\s', line)]
     fields = re.findall(r'(?:^|\s)(Priority|SoftLTP|Chaser)=([^\s]+)', rows[0]) if len(rows) == 1 else []

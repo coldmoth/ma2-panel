@@ -16,7 +16,7 @@ from .diagnostic_readback import build_readback
 REPOSITORY = 'coldmoth/ma2-panel-diagnostics'
 BASE = '/repos/' + REPOSITORY
 UNKNOWN = 'неизвестно'
-PANEL_VERSION_PATTERN = (r'(?:[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:rc[0-9]{1,4})?'
+PANEL_VERSION_PATTERN = (r'(?:[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:(?:rc[0-9]{1,4})|(?:-(?:beta|rc)\.[0-9]{1,4}))?'
                          r'(?:\+(?:[0-9a-f]{7,40}(?:-dirty)?|nogit))?'
                          r'|20[0-9]{2}-[01][0-9]-[0-3][0-9]_[0-2][0-9][0-5][0-9] [0-9a-f]{7,40}(?:\+dirty)?)')
 LIMIT = 48000

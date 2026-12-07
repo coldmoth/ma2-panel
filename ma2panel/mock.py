@@ -272,6 +272,8 @@ class MockMA2:
             self.sim_programmer.clear()
             self.sim_prog_order.clear()
             self.sim_selection = []
+        elif text in ('BlindEdit On', 'BlindEdit Off'):
+            self.sim_blind_edit = (text == 'BlindEdit On')
         elif text.startswith('Fixture Thru At 0'):
             seq = self._next_sim_seq()
             self.sim_programmer = {fid: {'dim': 0} for fid in self.simulation}

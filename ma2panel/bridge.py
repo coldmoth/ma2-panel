@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse
 
 from .commands import (FULL, PLAN_WRITES, SIMPLE, SLIDERS, ActionError, apply_move, build, can_move, check_jog, check_move, exec_page, find, exec_verdict,
                       head_lines, is_error_reply, load_config, movers, page_number, parse_executors, parse_label, parse_running, scale,
-                      absolute, check_dmx_map, check_uid, parse_address, parse_rdm_list, parse_type_footprints, parse_type_names, patch_plan, patch_rows, type_no, DMX_CANARY, DMX_CHUNK, dmx_lua, dmx_span, dmx_intervals, live_from_dmx, parse_dmx,
+                      absolute, check_dmx_map, check_uid, parse_address, parse_rdm_list, parse_type_footprints, parse_type_names, patch_plan, patch_rows, type_no, DMX_CANARY, DMX_CHUNK, dmx_lua, dmx_span, dmx_intervals, dmx_read_chunks, live_from_dmx, parse_dmx,
                       parse_positions, parse_ma2_objects, group_slot_empty, mirrored, pan_flip, rel_lines, select_line, store_lines, targets, unrecognised_lines, validate_hall, validate_height_z, validate_truss_t, validate_truss_payload)
 from .fixtures import merge_fixtures, parse_export, parse_group_export, save_config
 from .focus import (calibration_points_for_fixture, deg_to_pct, dmx_to_head_pos, has_non_collinear,
@@ -98,6 +98,22 @@ HISTORY_NAMES = {"dim": "Яркость", "color": "Цвет", "move": "Пози
                  "scenes_import": "Сцены из MA2", "fixtures_fetch": "Приборы из MA2", "ma2_import": "Группы и пресеты из MA2",
                  "show_load": "Загрузка шоу", "show_new": "Новое шоу", "show_bind": "План шоу", "plan_copy": "Копия плана", "page_go": "Страница", "undo": "Откат"}
 HISTORY_LIGHT = {"dim", "color", "move", "jog", "nudge", "aim", "preset_go", "focus_marker_go", "focus_follow", "zoom", "focus", "strobe"}
+def _chaser_order(steps, direction):
+    if direction == "backward":
+        return list(reversed(steps))
+    if direction == "bounce":
+        return (list(steps) + list(steps[-2:0:-1]))[:24]
+    if direction == "random":
+        import random as _rnd
+        out = list(steps)
+        if len(out) > 1:
+            _rnd.Random(len(out) * 31 + 7).shuffle(out)
+            if out == list(steps):
+                out = out[1:] + out[:1]
+        return out
+    return list(steps)
+
+
 SCENE_PLAYBACK = {"scene_go", "scene_off"}
 LIGHT_ACTIONS = HISTORY_LIGHT | SCENE_PLAYBACK | {"scene_fader", "blackout", "master", "bpm_set", "scene_flash_start", "scene_flash_stop", "highlight", "highlight_off", "ma2_preset_go"}
 HISTORY_DESK = {"scene_go", "scene_off", "blackout", "bpm_set", "scene_create", "chaser_create", "chaser_update",
@@ -1333,7 +1349,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             check_scene(scene["exec"])
         if a == "scene_go":
             if scene.get("kind") == "chaser":
-                return [f"Go Executor {scene['exec']}"], {}
+                ex = scene["exec"]
+                if int(ex.split(".")[1]) < 100 and scene_levels.get(scene["id"], 0) <= 0:
+                    result_meta["chaser_fader_raised"] = True
+                    return [f"Executor {ex} At 100", f"Go Executor {ex}"], {}
+                return [f"Go Executor {ex}"], {}
             return transition_lines(action, cfg, lambda ex: mode == "full" or ex in allowed_scenes, transition_owners), {}
         if a == "blackout":
             raise ActionError("Blackout выполняется отдельной транзакцией Grand Master")
@@ -1634,6 +1654,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 scene_levels[action["id"]] = round(float(action["v"]), 1)
                 await broadcast({"faders": dict(scene_levels)})
                 dmx_wake.set()
+            if result_meta.get("chaser_fader_raised"):
+                scene_levels[action["id"]] = 100.0
+                await broadcast({"faders": dict(scene_levels)})
             remember(a, action, ids, values, s, result_meta)
             if a == "bpm_set":
                 await broadcast({"bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"]})
@@ -1970,8 +1993,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             dmx_changed = expire_dmx()
             scenes = scenes_msg()
             meta = values_meta()
-            if meta["live"]["freshness"] != "fresh":
-                state["live"], state["dmx"] = {}, {}
+            if meta["live"]["freshness"] != "fresh" and not state["dmx"]:
+                state["live"] = {}
             signature = (scenes, meta, history_msg())
             if signature != last or dmx_changed:
                 last = signature
@@ -2065,15 +2088,24 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 live[fixture["id"]].update({attr: pos[attr] for attr in ("zoom", "focus") if attr in pos})
         return live
 
+    def current_dmx_chunks(fixtures=None):
+        items = cfg["fixtures"] if fixtures is None else fixtures
+        return dmx_read_chunks(items, intervals=dmx_intervals(items))
+
+    def dmx_ttl():
+        count = len(current_dmx_chunks())
+        cycle = dmx_cycle["seconds"] or 0.0
+        return max(6.0, min(30.0, max(count * 1.25, cycle * 1.8 + 1.5))) if count > 4 or cycle > 3.5 else 6.0
+
     def expire_dmx():
         before = dict(state["dmx"])
-        key = (state["plan_epoch"], link._gen, tuple(dmx_intervals(cfg["fixtures"])))
+        key = (state["plan_epoch"], link._gen, tuple(current_dmx_chunks()))
         if dmx_cycle["key"] != key:
             dmx_cycle.update(key=key, index=0, initial=True, seen={}, started=None, seconds=None, retry_after={})
             state["dmx"] = {}
         now = time.monotonic()
         for a in list(state["dmx"]):
-            if now - dmx_cycle["seen"].get(a, 0) >= 6:
+            if now - dmx_cycle["seen"].get(a, 0) >= dmx_ttl():
                 state["dmx"].pop(a, None)
                 dmx_cycle["seen"].pop(a, None)
         changed = before != state["dmx"]
@@ -2084,9 +2116,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     def dmx_diagnostics():
         """Local, read-only snapshot. Never treats cached/sent values as actual output."""
         now = time.monotonic()
-        current = dmx_cycle["key"] == (state["plan_epoch"], link._gen, tuple(dmx_intervals(cfg["fixtures"])))
+        current = dmx_cycle["key"] == (state["plan_epoch"], link._gen, tuple(current_dmx_chunks()))
         fresh = {a: v for a, v in state["dmx"].items()
-                 if current and now - dmx_cycle["seen"].get(a, float("-inf")) < 6}
+                 if current and now - dmx_cycle["seen"].get(a, float("-inf")) < dmx_ttl()}
         maps = cfg.get("dmx_map", {})
         fixtures = [f for f in cfg["fixtures"] if not f.get("missing")]
         patched = [f for f in fixtures if absolute(f.get("address"))]
@@ -2124,14 +2156,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 for f in fixtures]
         blocks = [{"start": start, "count": count, "fresh_channels": sum(start <= a < start + count for a in fresh),
                    "retry_in": max(0, round(dmx_cycle["retry_after"].get((start, count), 0) - now, 2))}
-                  for start, count in dmx_intervals(fixtures)]
+                  for start, count in current_dmx_chunks(fixtures)]
         return {**read, "fixtures": rows, "blocks": blocks, "enabled": enabled, "allow_fixture_read": safety["allow_fixture_read"],
                 "dmx_seconds": dmx_seconds, "connected": link.ready, "mock": mock,
                 "patched_fixtures": len(patched), "mapped_types": len(valid), "types": len(kinds),
                 "actual_fixtures": len(live), "unknown_fixtures": len(patched) - len(live),
                 "fresh_values": len(fresh), "last_success": state.get("last_dmx_success"),
                 "stage": stage, "summary": reason, "cycle_seconds": cycle,
-                "ttl_seconds": 6, "capacity_exceeded": cycle is not None and cycle >= 6,
+                "ttl_seconds": dmx_ttl(), "capacity_exceeded": cycle is not None and cycle >= dmx_ttl(),
                 "rendering": "not_observed"}
 
     async def read_head_dmx_once(fixture):
@@ -2182,7 +2214,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         retries = state.get("dmx_retry")
         if retries is None or retries["context"] != (epoch, gen):
             retries = state["dmx_retry"] = {"context": (epoch, gen), "blocks": {}}
-        intervals = dmx_intervals(cfg["fixtures"])
+        intervals = current_dmx_chunks()
         if not intervals:
             return dmx_seconds
         key = (epoch, gen, tuple(intervals))
@@ -2191,8 +2223,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             # A new show (even with identical addresses) must not inherit old output.
             state["dmx"] = {}
             state["live"] = {}
-        chunks = [(a, min(DMX_CHUNK, start + count - a))
-                  for start, count in intervals for a in range(start, start + count, DMX_CHUNK)]
+        chunks = intervals
         span = chunks[dmx_cycle["index"]]
         pause = max(.1, dmx_seconds / len(chunks))
         retry = retries["blocks"].setdefault(span, {"failures": 0, "after": 0})
@@ -2235,7 +2266,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         return 0.05
                     gm_nonce = uuid.uuid4().hex[:16]
                     gm_ok = False
-                    if safety['mode'] == 'full':
+                    if safety['mode'] == 'full' and span == chunks[0]:
                         try:
                             gm_ok, _ = await link.send(grand_probe_command(gm_nonce), quiet=True, gen=gen)
                         except (ActionError, OSError):
@@ -2254,7 +2285,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return dmx_seconds
         now = time.monotonic()
         sample_age = now - sampled_at
-        if sample_age >= 6:
+        if sample_age >= dmx_ttl():
             dmx = {}
         unreadable = not dmx and re.search(
             rf'PANELDMX{span[0]}\s*=\s*"?T{nonce} {span[0]} -1(?:,-1){{{span[1] - 1}}}"?[ \t]*$', listvar, re.M)
@@ -2263,9 +2294,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         state["dmx_read"] = {"t": time.strftime("%H:%M:%S"), "span": span, "values": len(dmx),
                              "chunks": len(chunks), "pause_seconds": pause,
                              "read_seconds": sample_age, "cycle_seconds": dmx_cycle["seconds"],
-                             "reason": "ответ DMX старше 6 с" if sample_age >= 6 else "Lua/getdmx не вернул доступных байтов" if unreadable else "" if len(dmx) == span[1] else "неполный или недостоверный ответ DMX: маркер, диапазон или байты",
+                             "reason": "ответ DMX старше допустимого срока" if sample_age >= dmx_ttl() else "Lua/getdmx не вернул доступных байтов" if unreadable else "" if len(dmx) == span[1] else "неполный или недостоверный ответ DMX: маркер, диапазон или байты",
                              "reply": " || ".join(replies) + " || ListVar: " + (panel_vars or "нет $PANELDMX")}
-        state["dmx_read"]["stage"] = ("lua" if refused else "transport" if not ok else "freshness" if sample_age >= 6
+        state["dmx_read"]["stage"] = ("lua" if refused else "transport" if not ok else "freshness" if sample_age >= dmx_ttl()
                                       else "getdmx" if unreadable else "output" if len(dmx) == span[1] else "dmx_parser")
         if refused:
             retry["failures"] += 1
@@ -2280,7 +2311,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             return READ_RETRY_S if len(chunks) == 1 else pause
         # Missing/unreadable channels cease to be evidence. Other chunks age independently.
         for a in list(state["dmx"]):
-            if span[0] <= a < span[0] + span[1] or now - dmx_cycle["seen"].get(a, 0) >= 6:
+            if span[0] <= a < span[0] + span[1] or now - dmx_cycle["seen"].get(a, 0) >= dmx_ttl():
                 state["dmx"].pop(a, None)
                 dmx_cycle["seen"].pop(a, None)
         dmx_cycle["seen"].update({a: sampled_at for a in dmx})
@@ -4251,6 +4282,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             raise ActionError("нельзя вложить чейзер в чейзер")
                         check_scene(sc["exec"])
                         source_scenes.append(sc)
+                    source_scenes = _chaser_order(source_scenes, direction)
                     ex = canonical_exec(str(action.get("exec")))
                     if "token" in action:
                         offer = s.pop("scene_offer", None)
@@ -4377,6 +4409,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 speed_master = action.get("speed_master") or effective_speed_master(settings, cfg)["id"]
                 if not isinstance(speed_master, str) or not re.fullmatch(r"3\.(?:[1-9]|1[0-5])", speed_master):
                     raise ActionError("speed_master: нужен 3.1–3.15")
+                raw_steps = _chaser_order(raw_steps, direction)
                 step_cmds = [build_pattern_step_commands(st) for st in raw_steps]
                 step_labels = [
                     str(st.get("label") or f"Шаг {i}")[:40]
@@ -4427,8 +4460,19 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
 
                     chaser_draft_execs.add(ex)
                     try:
-                        for idx, cmds in enumerate(step_cmds, start=1):
-                            await store_chaser_step_prog(send_gen, ex, idx, cmds)
+                        try:
+                            await send_gen("BlindEdit On")
+                            for idx, cmds in enumerate(step_cmds, start=1):
+                                await store_chaser_step_prog(send_gen, ex, idx, cmds)
+                        finally:
+                            if link.ready and link._gen == gen:
+                                for cleanup in ("ClearAll", "BlindEdit Off"):
+                                    try:
+                                        ok_cleanup, _ = await link.send(cleanup, gen=gen)
+                                        if not ok_cleanup:
+                                            log.error("Chaser cleanup failed: %s", cleanup)
+                                    except Exception:
+                                        log.exception("Chaser cleanup failed: %s", cleanup)
                         await finalize_chaser(
                             send_gen,
                             ex,
@@ -5306,6 +5350,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 # Never advance to a later revision published by another client during broadcast.
                 sessions[ws]["legacy_revision"] = op["result_legacy_revision"]
         record(ws, text, reply)
+        if (not mock and reply and not reply.get("ok")
+                and reply.get("code") not in ("disconnected", "halted", "action_blocked", "plan_revision")
+                and getattr(app.state, "auto_diag_report", None)):
+            spawn(app.state.auto_diag_report(f"{a or 'action'}:{reply.get('code') or 'error'}"))
         try:
             if reply and ws in clients:
                 await ws.send_json(reply)
@@ -5733,6 +5781,8 @@ def main() -> None:
              settings.get("ma2", cfg.get("ma2", {})).get("port"), " (ИМИТАЦИЯ)" if args.mock else "")
     backup_config(args.config)
     live_luma = not args.mock and (HERE / 'static/luma/index.html').is_file()
+    if not args.mock and "auto_diag_upload" not in settings:
+        settings = {**settings, "auto_diag_upload": True}
     app = create_app(cfg, args.mock, args.config, settings, password, settings_path=args.settings,
                      capture=not args.mock and not live_luma, live_luma=live_luma)
     server = uvicorn.Server(uvicorn.Config(app, host=bind, port=port, log_level="info"))

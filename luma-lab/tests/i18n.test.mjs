@@ -74,3 +74,13 @@ test("unknown and legacy errors fall back safely and keep redacted diagnostics",
     assert.doesNotMatch(errorDetails(error).err, /ma2-pass|api-token|hidden/);
   }
 });
+
+test("desk executor errors and safe legacy messages are visible", () => {
+  assert.equal(errorMessage({ code: "scene_missing_on_desk", params: { executor: "1.103" } }, english), "Executor 1.103 was not found in the current MA2 show (the show may not have been saved).");
+  assert.equal(errorMessage({ code: "scene_missing_on_desk" }, russian), "Слот не найден в текущем шоу MA2 (возможно, шоу не было сохранено).");
+  for (const code of [undefined, "action_failed", "future_error"]) {
+    assert.equal(errorMessage({ code, err: "Executor is unavailable" }, english), "Executor is unavailable");
+  }
+  assert.equal(errorMessage({ code: "action_failed", err: "token=secret" }, english), en["error.action_failed"]);
+  assert.equal(errorMessage({ code: "action_failed", err: "x".repeat(181) }, english), en["error.action_failed"]);
+});

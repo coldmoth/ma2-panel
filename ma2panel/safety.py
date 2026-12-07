@@ -253,6 +253,8 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
                         rf"|Label Executor ({re.escape(e)}) \"[^\"\r\n]*\"") for e in stores]
 
     def guard(line: str):
+        if line in ("BlindEdit On", "BlindEdit Off"):
+            return None if chaser_draft_execs and safety["mode"] in ("full", "store") else "BlindEdit разрешён только при записи чейзера"
         if not line or line != line.strip() or "\n" in line or "\r" in line:
             return "пустая или многострочная команда"
         if m := re.fullmatch(rf"Executor (\d+\.\d+) At ({NUM})", line):

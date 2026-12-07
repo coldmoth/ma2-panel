@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -521,6 +522,40 @@ def register(app, c, is_loopback):
             uploader.wake()
             return result
         return await asyncio.to_thread(uploader.submit, body["report_id"], collect)
+
+    auto_diag_last = [-1e9]
+
+    async def auto_diag_report(reason: str):
+        if c.mock or settings.get("auto_diag_upload") is not True:
+            return False
+        now = time.monotonic()
+        if now - auto_diag_last[0] < 900:
+            return False
+        auto_diag_last[0] = now
+        try:
+            private = list(secrets | {link.password})
+            for source in (link.vars, ma2, cfg):
+                private.extend(str(source.get(k)) for k in ("USER", "USERPROFILE", "SHOWFILE", "PATH", "user", "host", "show")
+                               if source.get(k))
+            snapshot = diagnostics()
+            readback_snapshot = diagnostic_upload.build_report(snapshot, cfg, private, mock=False).get("readback")
+            config_counts = {key: len(cfg.get(key, [])) for key in ("fixtures", "groups", "scenes")}
+            desc = f"auto:{reason}"[:200]
+            captured_at = datetime.now(timezone.utc).isoformat()
+            def collect():
+                report = diagnostic_upload.collect_report(snapshot, {}, private, mock=False, root=HERE,
+                                                          readback=readback_snapshot)
+                report["counts"] = config_counts
+                report["description"] = desc
+                report["captured_at"] = captured_at
+                return report
+            await asyncio.to_thread(uploader.enqueue, str(uuid.uuid4()), collect)
+            uploader.wake()
+            return True
+        except Exception:
+            return False
+
+    app.state.auto_diag_report = auto_diag_report
 
     @app.post("/api/diag/link_test")
     async def link_test(request: Request):

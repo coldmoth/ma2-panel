@@ -682,6 +682,24 @@ def dmx_intervals(fixtures: list[dict]) -> list[tuple[int, int]]:
     return [(start, end - start) for start, end in merged]
 
 
+def dmx_read_chunks(fixtures: list[dict], max_gap=4, chunk_size=DMX_CHUNK, *, intervals=None) -> list[tuple[int, int]]:
+    """Pack nearby addresses within each universe into bounded reads."""
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
+    spans = []
+    for start, count in (dmx_intervals(fixtures) if intervals is None else intervals):
+        end = start + count - 1
+        while start <= end:
+            stop = min(end, ((start - 1) // 512 + 1) * 512)
+            if spans and (spans[-1][0] - 1) // 512 == (start - 1) // 512 and start - spans[-1][1] <= max_gap:
+                spans[-1] = (spans[-1][0], stop)
+            else:
+                spans.append((start, stop))
+            start = stop + 1
+    return [(a, min(chunk_size, end - a + 1)) for start, end in spans
+            for a in range(start, end + 1, chunk_size)]
+
+
 def dmx_span(fixtures: list[dict]) -> tuple[int, int] | None:
     """(first address, count) covering every patched fixture of the plan."""
     spans = [(a, a + n - 1) for a, n in dmx_intervals(fixtures)]

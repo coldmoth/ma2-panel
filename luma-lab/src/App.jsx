@@ -32,9 +32,7 @@ import { errorMessage } from "./errors.mjs";
 const NAV = ["hall", "fixtures", "scenes", "layout", "settings"];
 const PAGE_SUBTITLE = {
   fixtures: "shell.subtitleFixtures",
-  scenes: "shell.subtitleScenes",
   layout: "shell.subtitleLayout",
-  settings: "shell.subtitleSettings",
 };
 
 function sameIds(a, b) {
@@ -597,7 +595,7 @@ export default function App() {
         </div>
 
         {/* Desktop Centered Navigation Capsule (>= 960px, hidden on < 960px) */}
-        <nav className="top-nav main-nav" aria-label={t("nav.main")} inert={!!draft}>
+        {inspectorSize.viewport >= 960 && <nav className="top-nav main-nav" aria-label={t("nav.main")} inert={!!draft}>
           {NAV.map((id) => {
             const label = t(`nav.${id}`);
             return (
@@ -614,7 +612,7 @@ export default function App() {
               </button>
             );
           })}
-        </nav>
+        </nav>}
 
         <div className="global-actions">
           {hlState !== "idle" && (
@@ -659,16 +657,30 @@ export default function App() {
             <span>{undoing ? t("shell.undoing") : t("shell.undo")}</span>
           </button>
           <span className="clear-manual-wrap" title={programmerClearTitle}>
-            <Button
-              data-programmer-clear=""
-              className="clear-manual-btn"
-              label={clearingManual ? t("shell.clearingManual") : t("shell.clearManual")}
-              variant="secondary"
-              size="sm"
-              icon={<Icon name="clearProg" size={14} />}
-              isDisabled={programmerClearDisabled}
-              onClick={runProgrammerClear}
-            />
+            {inspectorSize.viewport <= 1160 ? (
+              <IconButton
+                data-programmer-clear=""
+                className="clear-manual-btn"
+                label={clearingManual ? t("shell.clearingManual") : t("shell.clearManual")}
+                tooltip={programmerClearTitle}
+                variant="secondary"
+                size="sm"
+                icon={<Icon name="clearProg" size={14} />}
+                isDisabled={programmerClearDisabled}
+                onClick={runProgrammerClear}
+              />
+            ) : (
+              <Button
+                data-programmer-clear=""
+                className="clear-manual-btn"
+                label={clearingManual ? t("shell.clearingManual") : t("shell.clearManual")}
+                variant="secondary"
+                size="sm"
+                icon={<Icon name="clearProg" size={14} />}
+                isDisabled={programmerClearDisabled}
+                onClick={runProgrammerClear}
+              />
+            )}
           </span>
           <BpmControl
             bpm={state.bpm}
@@ -728,7 +740,7 @@ export default function App() {
             <div className="page-heading">
               <div>
                 <h1>{t(`nav.${page}`)}</h1>
-                <p>{PAGE_SUBTITLE[page] && t(PAGE_SUBTITLE[page])}</p>
+                {PAGE_SUBTITLE[page] && <p>{t(PAGE_SUBTITLE[page])}</p>}
               </div>
               {page === "layout" && (
                 <Action onClick={() => openSettings("preparation")}>
@@ -1118,7 +1130,7 @@ export default function App() {
       </div>
 
       {/* Clean 5-Tab Bottom Bar on Tablet / Narrow (< 960px, hidden on >= 960px) */}
-      <nav className="bottom-nav" aria-label={t("nav.main")} inert={!!draft}>
+      {inspectorSize.viewport < 960 && <nav className="bottom-nav" aria-label={t("nav.main")} inert={!!draft}>
         {NAV.map((id) => {
           const label = t(`nav.${id}`);
           return (
@@ -1134,7 +1146,7 @@ export default function App() {
             </button>
           );
         })}
-      </nav>
+      </nav>}
 
       {calibratingMarkerId && page === "hall" && (
         <FocusCalibrator
@@ -1212,7 +1224,7 @@ export default function App() {
         </Modal>
       )}
 
-      <AlertDialog
+      {modal === "clearBlackout" && <AlertDialog
         isOpen={modal === "clearBlackout"}
         onOpenChange={(open) => {
           if (!open && !clearingBlackout) setModal((m) => (m === "clearBlackout" ? null : m));
@@ -1224,7 +1236,7 @@ export default function App() {
         actionVariant="primary"
         isActionLoading={clearingBlackout}
         onAction={clearUnknownBlackout}
-      />
+      />}
 
       {modal === "releaseHighlight" && (
         <Modal title={t("shell.highlightReleaseTitle")} onClose={() => setModal(null)}>

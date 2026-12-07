@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -368,7 +369,7 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
   }
 
   async function handleCheckUpdates() {
-    if (busy || posting || !channelReady) return;
+    if (busy || posting) return;
     setPosting(true);
     setChecking(true);
     setPhaseError("");
@@ -534,7 +535,7 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
               variant="secondary"
               size="sm"
               isLoading={checking}
-              isDisabled={busy || posting || !channelReady}
+              isDisabled={busy || posting}
               onClick={handleCheckUpdates}
             />
             <Button
@@ -1372,7 +1373,7 @@ function DiagnosticsUploadCard({ isMock, isLocal }) {
 
   const statusText = (() => {
     if (statusError) return statusError;
-    if (!latest) return t("settings.diagUploadIdle");
+    if (!latest) return loading ? t("settings.diagUploadLoading") : t("settings.diagUploadLoadError");
     if (!latest.ok && !latest.report_id) return latest.err || t("settings.diagUploadLoadError");
     if (latest.state === "unconfirmed") return t("settings.diagUploadUnconfirmed");
     if (latest.state === "sent") return t("settings.diagUploadSent", { number: latest.number });
@@ -1559,7 +1560,7 @@ function DiagnosticsSection({ state, isLocal }) {
     <Card variant="default" padding={4} className="prep-card"><div className="prep-card-head"><h3>{t("settings.recentEvents")}</h3><Button size="sm" variant="secondary" label={t("settings.diagRefresh")} isLoading={loading} onClick={refresh} /></div>
       <ul className="diag-log-list">{entries.map(({ entry, error }, idx) => <li key={idx} className={`diag-log-item ${error ? "err" : "ok"}`}><time>{entry?.t || "—"}</time><span>{typeof entry === "string" ? entry : [entry.a, entry.msg || entry.err || (typeof entry.what === "string" ? entry.what : entry.what ? JSON.stringify(entry.what) : "")].filter(Boolean).join(" · ")}</span></li>)}</ul>
     </Card>
-    <Card variant="default" padding={4} className="prep-card"><Collapsible trigger={t("settings.emergencyTools")} defaultIsOpen={false}><Button size="sm" variant="secondary" label={t("settings.testLink")} isLoading={linkTesting} isDisabled={!isLocal} onClick={runLinkTest} />{linkTestResult && <pre>{JSON.stringify(linkTestResult, null, 2)}</pre>}<ClassicFallbackTools /></Collapsible></Card>
+    <div className="settings-tools"><Collapsible trigger={t("settings.emergencyTools")} defaultIsOpen={false}><Button size="sm" variant="secondary" label={t("settings.testLink")} isLoading={linkTesting} isDisabled={!isLocal} onClick={runLinkTest} />{linkTestResult && <pre>{JSON.stringify(linkTestResult, null, 2)}</pre>}<ClassicFallbackTools /></Collapsible></div>
   </>;
 }
 
@@ -1627,13 +1628,10 @@ export default function Settings({
 
   const settings = settingsData?.settings || null;
   const languagePicker = (
-    <div className="settings-row">
-      <label htmlFor="luma-language"><b>{t("settings.language")}</b></label>
-      <select id="luma-language" value={language} onChange={(event) => changeLanguage(event.target.value)}>
-        <option value="en" lang="en">EN</option>
-        <option value="ru" lang="ru">RU</option>
-      </select>
-    </div>
+    <SegmentedControl value={language} onChange={changeLanguage} size="sm" label={t("settings.language")}>
+      <SegmentedControlItem value="en" label="EN" />
+      <SegmentedControlItem value="ru" label="RU" />
+    </SegmentedControl>
   );
   if (mode !== "mock" && mode !== "hall")
     return (
@@ -1661,11 +1659,11 @@ export default function Settings({
           <>
             <div className="section-heading">
               <div>
-                <h2>{t("settings.workspace")}</h2>
-                <p>{t("settings.workspaceHint")}</p>
+                <h2>{t("settings.interface")}</h2>
               </div>
+              {languagePicker}
             </div>
-            <section className="settings-section hall-view-settings">{languagePicker}</section>
+
             <section className="settings-section hall-view-settings">
               <div className="settings-section-title">
                 <Icon name="hall" />

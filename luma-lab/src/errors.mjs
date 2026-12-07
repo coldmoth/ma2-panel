@@ -3,6 +3,7 @@ import { createTranslator } from "./i18n.mjs";
 const defaultT = createTranslator();
 const evidenceStates = ["sent", "not_sent", "error", "unknown"];
 const namedParams = {
+  scene_missing_on_desk: ["executor"],
   show_mismatch: ["deskShow", "planShow"],
   plan_missing: ["deskShow"],
   plan_conflict: ["deskShow"],
@@ -49,6 +50,14 @@ export function errorMessage(source, t) {
     return t(`${key}.named`, Object.fromEntries(fields.map((name) => [name, cleanText(params[name])])));
   }
   const message = t(key);
+  if (!code || code === "action_failed" || message === key) {
+    const raw = source.err;
+    if (typeof raw === "string" && !/[\r\n\x00-\x1f\x7f]/.test(raw)) {
+      const clean = cleanText(raw).trim();
+      if (clean && clean.length <= 180 && clean === raw.trim() &&
+          !/\b(?:telnet|password|passwd|token|secret|authorization|cookie|login)\b/i.test(clean)) return clean;
+    }
+  }
   return message === key ? t("error.action_failed") : message;
 }
 

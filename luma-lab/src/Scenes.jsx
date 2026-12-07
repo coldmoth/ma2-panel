@@ -277,7 +277,7 @@ export function SceneCardSettings({ scene, disabled }) {
         aria-label={t("scenes.cardSettings")}
         aria-expanded={open}
       >
-        <Icon name="more" size={13} />
+        <Icon name="more" size={16} />
       </button>
     </Popover>
   );
@@ -400,18 +400,10 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
                   }
                 }}
               >
-                <div className="scene-art scene-art-flash">
-                  <div className={`scene-flash-glyph ${flashing ? "active" : ""}`}>
-                    <Icon name="zap" size={28} />
-                  </div>
-                  {slot > 0 && (
-                    <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>
-                      {slot}
-                    </kbd>
-                  )}
-                  <span className="scene-kind-chip flash">
-                    {t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}
-                  </span>
+                <div className="scene-card-top">
+                  <span className="scene-kind-chip flash">{t(flashMode === "flash" ? "scenes.flashModeFlash" : "scenes.flashModeTemp")}</span>
+                  {slot > 0 && <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
+                  <Icon name="zap" size={14} />
                 </div>
                 <div className="scene-info">
                   <div className="scene-title-row">
@@ -424,7 +416,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
                 </div>
               </button>
               <div className={`scene-detail ${!full ? "compact" : ""} ${flashing ? "is-live" : ""}`}>
-                <span className="scene-detail-meta">Executor {scene.exec}</span>
+                <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
                 {full && <SceneCardSettings scene={scene} disabled={false} />}
               </div>
             </Card>
@@ -447,64 +439,15 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
               onClick={() => run(sceneLaunchAction(scene, active), scene)}
               title={errorMessage(goBlock, t) ?? t("scenes.executorHint", { executor: scene.exec })}
             >
-              <div className="scene-art">
-                <svg viewBox="0 0 180 92" aria-hidden="true">
-                  <defs>
-                    <linearGradient id={`scene-${i}`} x2=".3" y2="1">
-                      <stop stopColor={palette[0]} stopOpacity=".48" />
-                      <stop offset="1" stopColor={palette[1]} stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M20 16H160L176 80H4Z"
-                    fill="#141722"
-                    stroke="#a1a0b6"
-                    strokeOpacity=".16"
-                  />
-                  <path
-                    d={`M29 10 95 81H7Z M82 10 139 81H41Z M145 10 175 81H89Z`}
-                    fill={`url(#scene-${i})`}
-                  />
-                  <ellipse
-                    cx="85"
-                    cy="75"
-                    rx="59"
-                    ry="8"
-                    fill={palette[0]}
-                    opacity=".13"
-                  />
-                  {[29, 82, 145].map((x) => (
-                    <rect
-                      key={x}
-                      x={x - 4}
-                      y="7"
-                      width="8"
-                      height="4"
-                      rx="1"
-                      fill={palette[0]}
-                    />
-                  ))}
-                </svg>
+              <div className="scene-card-top">
+                {kind === "layer" && <span className="scene-kind-chip layer">{t("scenes.kindLayer")}</span>}
+                {kind === "chaser" && <span className="scene-kind-chip chaser">{t("scenes.kindChaser")}</span>}
                 {slot > 0 && <kbd className="scene-hotkey" title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
-                {kind === "layer" && <span className="scene-kind-chip layer"><Icon name="layers" size={11} />{t("scenes.kindLayer")}</span>}
-                {kind === "chaser" && (
-                  <span className="scene-kind-chip chaser">
-                    <Icon name="repeat" size={11} />
-                    <span>{stepCount > 0 ? t("scenes.chaserStepsCount", { count: stepCount }) : t("scenes.kindChaser")}</span>
-                  </span>
-                )}
-                <span className="scene-play">
-                  <Icon name={kind === "chaser" ? "repeat" : "play"} size={14} />
-                </span>
+                <Icon name={kind === "chaser" ? "repeat" : "play"} size={14} />
               </div>
               <div className="scene-info">
                 <div className="scene-title-row">
                   <b>{label}</b>
-                  {slot > 0 && !full && (
-                    <kbd className="scene-inline-key" title={t("shortcuts.sceneSlot", { slot })}>
-                      {slot}
-                    </kbd>
-                  )}
                 </div>
                 <span>
                   <i className={flashing ? "active-dot flash-dot" : active === true ? "active-dot" : active === false ? "inactive-dot" : "unknown-dot"} />
@@ -550,13 +493,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
               </div>
             )}
             <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
-              <span className="scene-detail-meta">
-                {full
-                  ? `Executor ${scene.exec}`
-                  : active === true || isStopping
-                    ? t("scenes.onAir")
-                    : scene.exec}
-              </span>
+              <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
               <div className="scene-detail-actions">
                 <button
                   type="button"
@@ -595,6 +532,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
                 >
                   <Icon name="zap" size={12} />
                 </button>
+                {(active === true || isStopping) && (
                 <button
                   type="button"
                   className={`scene-stop-btn ${active === true || isStopping ? "is-live" : "is-idle"} ${!full && active !== true && !isStopping ? "is-ghost-slot" : ""}`}
@@ -607,7 +545,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
                 >
                   <Icon name="stop" size={9} />
                   <span>{isStopping ? t("scenes.stopping") : t("scenes.stop")}</span>
-                </button>
+                </button>)}
                 {full && <SceneCardSettings scene={scene} disabled={pending !== null} />}
               </div>
             </div>
@@ -719,32 +657,6 @@ export function HallScenesPanel({
           )
         )}
       </div>
-
-      {!compact && displayLive.length > 0 && (
-        <div className="hall-live-strip" role="status">
-          <div className="hall-live-strip-info">
-            <i className="live-pulse" aria-hidden="true" />
-            <span className="hall-live-strip-name">
-              {displayLive[0].label || t("scenes.unnamed", { index: scenes.indexOf(displayLive[0]) + 1 })}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="hall-live-stop-btn"
-            disabled={Boolean(offBlock || stopping.has(displayLive[0].id) || pending !== null)}
-            title={
-              errorMessage(offBlock, t) ??
-              t("scenes.stopName", {
-                name: displayLive[0].label || t("scenes.unnamed", { index: scenes.indexOf(displayLive[0]) + 1 }),
-              })
-            }
-            onClick={() => toggleScene(displayLive[0], true)}
-          >
-            <Icon name="stop" size={9} />
-            <span>{stopping.has(displayLive[0].id) ? t("scenes.stopping") : t("scenes.stopShort")}</span>
-          </button>
-        </div>
-      )}
 
       {!scenes.length ? (
         <div className="hall-scenes-empty">
@@ -934,7 +846,7 @@ export function HallScenesPanel({
                   onLostPointerCapture={() => stopFlash(scene.id)}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <Icon name="zap" size={11} />
+                  <Icon name="zap" size={14} />
                 </button>
               </div>
             );

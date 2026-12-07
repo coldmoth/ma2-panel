@@ -1,5 +1,9 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Icon } from "./Icons.jsx";
 import { useLanguage } from "./Language.jsx";
@@ -158,42 +162,17 @@ export function Range({
   );
 }
 export function Modal({ title, onClose, children }) {
-  const { t } = useLanguage();
-  const titleId = useId();
-  const ref = useRef(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className="modal"
-      aria-labelledby={titleId}
-      onCancel={(e) => { e.preventDefault(); onClose(); }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal-head">
-        <h2 id={titleId}>{title}</h2>
-        <button aria-label={t("common.close")} onClick={onClose}>
-          <Icon name="close" />
-        </button>
-      </div>
-      {children}
-    </dialog>
-  );
+  const { t, language } = useLanguage();
+  const onOpenChange = (open) => { if (!open) onClose(); };
+  return <InternationalizationProvider locale={language} overrides={{ "@astryx.dialog.close": t("common.close") }}>
+    <Dialog isOpen onOpenChange={onOpenChange} width={560} purpose="info">
+      <DialogHeader title={title} onOpenChange={onOpenChange} hasDivider />
+      <div className="modal-body">{children}</div>
+    </Dialog>
+  </InternationalizationProvider>;
 }
 export function Empty({ title, children }) {
-  return (
-    <div className="empty">
-      <Icon name="layers" size={32} />
-      <h3>{title}</h3>
-      <p>{children}</p>
-    </div>
-  );
+  return <EmptyState title={title} description={typeof children === "string" ? children : undefined} icon={<Icon name="layers" size={32} />} actions={typeof children === "string" ? undefined : children} />;
 }
 
 export function ErrorDetails({ error }) {
@@ -201,9 +180,8 @@ export function ErrorDetails({ error }) {
   const details = errorDetails(error);
   if (!details) return null;
   return (
-    <details>
-      <summary>{t("common.technicalDetails")}</summary>
+    <Collapsible trigger={t("common.technicalDetails")} defaultIsOpen={false}>
       <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(details, null, 2)}</pre>
-    </details>
+    </Collapsible>
   );
 }

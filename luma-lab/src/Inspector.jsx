@@ -1,3 +1,4 @@
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 import React, { useEffect, useRef, useState } from "react";
@@ -559,10 +560,7 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
           </button>
         </div>
       </div>
-      <details className="color-advanced">
-        <summary>
-          {t("inspector.exactValues")} <span>{mode} / HSV</span>
-        </summary>
+      <Collapsible className="color-advanced" trigger={<>{t("inspector.exactValues")} <span>{mode} / HSV</span></>} defaultIsOpen={false}>
         <div className="segments">
           <button type="button" className={mode === "RGB" ? "active" : ""} onClick={() => setMode("RGB")}>
             RGB
@@ -594,10 +592,9 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
         <Action disabled={disabled} onClick={() => apply(draft)}>
           {t("common.apply")}
         </Action>
-      </details>
+      </Collapsible>
       {(saved.length > 0 || recent.length > 0) && (
-        <details className="color-advanced">
-          <summary>{t("inspector.savedRecentColors")}</summary>
+        <Collapsible className="color-advanced" trigger={t("inspector.savedRecentColors")} defaultIsOpen={false}>
           {[
             [t("inspector.savedColors"), saved],
             [t("inspector.recent"), recent],
@@ -618,7 +615,7 @@ function ColorControl({ value, disabled, send, fade, evidence, title }) {
               </div>
             </div>
           ))}
-        </details>
+        </Collapsible>
       )}
     </section>
   );
@@ -908,8 +905,7 @@ export default function Inspector({
                 />
               );
             })}
-            <details className="color-advanced">
-              <summary>{t("inspector.precision")}</summary>
+            <Collapsible className="color-advanced" trigger={t("inspector.precision")} defaultIsOpen={false}>
               <label className="inline-field">
                 {t("inspector.stepDegrees")}
                 <input
@@ -948,7 +944,7 @@ export default function Inspector({
                   ))}
                 </div>
               ))}
-            </details>
+            </Collapsible>
           </section>
         )}
         {["zoom", "focus", "strobe"]
@@ -974,8 +970,7 @@ export default function Inspector({
               onCommit={(v) => send({ a: key, v })}
             />
           ))}
-        <details className="color-advanced">
-          <summary>{t("inspector.colorFade")}</summary>
+        <Collapsible className="color-advanced" trigger={t("inspector.colorFade")} defaultIsOpen={false}>
           <Range
             label={t("inspector.colorTransition")}
             min={0}
@@ -986,7 +981,7 @@ export default function Inspector({
             onCommit={setFade}
           />
           <p>{t("inspector.colorFadeHelp")}</p>
-        </details>
+        </Collapsible>
       </div>
       {tools.pos !== false && common("pos") && (
         <div className="inspect-bottom">
