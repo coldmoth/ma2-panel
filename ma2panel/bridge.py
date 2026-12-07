@@ -30,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
 from .commands import (FULL, PLAN_WRITES, SIMPLE, SLIDERS, ActionError, apply_move, build, can_move, check_jog, check_move, exec_page, find, exec_verdict,
-                      head_lines, is_error_reply, load_config, movers, page_number, parse_executors, parse_label, parse_running, scale,
+                      head_lines, is_error_reply, load_config, movers, page_number, parse_executors, parse_executors_meta, parse_label, parse_running, scale,
                       absolute, check_dmx_map, check_uid, parse_address, parse_rdm_list, parse_type_footprints, parse_type_names, patch_plan, patch_rows, type_no, DMX_CANARY, DMX_CHUNK, dmx_lua, dmx_span, dmx_intervals, dmx_read_chunks, live_from_dmx, parse_dmx,
                       parse_positions, parse_ma2_objects, group_slot_empty, mirrored, pan_flip, rel_lines, select_line, store_lines, targets, unrecognised_lines, validate_hall, validate_height_z, validate_truss_t, validate_truss_payload)
 from .fixtures import merge_fixtures, parse_export, parse_group_export, save_config
@@ -45,7 +45,7 @@ from .scenes import canonical_exec, identify_scenes, merge_scenes, new_scene, or
 from .status_evidence import Evidence
 from .scene_runtime import (
     GrandMasterBlackout, transition_lines, store_scene, confirm_manual_scene,
-    confirm_chaser_scene, create_chaser, finalize_chaser,
+    confirm_desk_scene, confirm_chaser_scene, create_chaser, finalize_chaser,
     store_chaser_step_output, store_chaser_step_prog, grand_probe_command,
 )
 from .commands import LINK_REQUIRED, READINESS_ACTIONS, fade_suffix, failure
@@ -220,12 +220,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     dmx_wake = asyncio.Event()
     broadcast_lock = asyncio.Lock()
     scene_revision: dict[str, int] = {}  # revisions of observed playback state
-    scene_playbacks = {"context": None, "identities": {}}
+    scene_playbacks = {"context": None, "identities": {}, "panel_running": {}}
     blackout = GrandMasterBlackout(Path(config_path).parent / "blackout.json", save_config)
     clients: set[WebSocket] = set()
     sessions: dict[WebSocket, dict] = {}  # per tab: selection and the pan/tilt the gesture started from
     state = {"values_revision": 0, "plan_epoch": 0, "master": None, "bpm": 120.0 if mock else None, "read_freshness": {"fixtures": False, "ma2": False, "scenes": False}, "shown": {}, "tracked": True, "page": None, "show": {"name": None, "source": "unknown"}, "export_file": None, "loading": None, "live": {}, "dmx": {}, "dmx_read": None, "type_reads": {}, "rdm": None, "export_trace": None, "export_probe": None,
-             "show_load": {"state": "idle", "name": None, "reason": ""}, "shows": {},
+             "show_load": {"state": "idle", "name": None, "reason": ""}, "shows": {}, "show_dirty": False,
              "sent": {}, "no_attr": {}, "panel_pos_cache": {}, "last_follow_at": None, "follow_last_sent": {}}  # what the panels display, shared; sent: {fid: attrs the panel itself put into its programmer}
     active_flashes: dict[str, dict] = {}
     active_operations = {}
@@ -298,7 +298,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             highlight.update(state="stuck", reason=str(e), restore_invalid=True, release_token=uuid.uuid4().hex)
 
     def status_msg():
-        return {"status": {"readiness": readiness_status(), "plan_selection": plan_selection_status(), "show_file_active": bool(state.get("show_file_active")), "show_file": state.get("show_file"), "operations": [{"request_id": op["id"], "a": op["a"], "stage": op.get("stage", "running")} for op in active_operations.values()], "recovering": bool(state.get("recovering")), "recovery_error": state.get("recovery_error"), "ma2_read": catalogue_meta(), "read_freshness": dict(state["read_freshness"]), "show_load": state["show_load"], "highlight": highlight_status(), "show": state["show"], "features": features, "no_attr": state["no_attr"], "ma2": link.state, "login": {k: link.vars.get(k) for k in ("USER", "USERRIGHTS", "USERPROFILE", "VERSION")} if link.ready else None, "mock": mock, "hall_trial": HALL_TRIAL, "live_luma": live_luma, "halted": link.halted, "last": link.last, "manual": link.manual,
+        return {"status": {"readiness": readiness_status(), "plan_selection": plan_selection_status(), "show_file_active": bool(state.get("show_file_active")), "show_file": state.get("show_file"), "show_dirty": bool(state.get("show_dirty")), "operations": [{"request_id": op["id"], "a": op["a"], "stage": op.get("stage", "running")} for op in active_operations.values()], "recovering": bool(state.get("recovering")), "recovery_error": state.get("recovery_error"), "ma2_read": catalogue_meta(), "read_freshness": dict(state["read_freshness"]), "show_load": state["show_load"], "highlight": highlight_status(), "show": state["show"], "features": features, "no_attr": state["no_attr"], "ma2": link.state, "login": {k: link.vars.get(k) for k in ("USER", "USERRIGHTS", "USERPROFILE", "VERSION")} if link.ready else None, "mock": mock, "hall_trial": HALL_TRIAL, "live_luma": live_luma, "halted": link.halted, "last": link.last, "manual": link.manual,
                            "rdm_search": rdm.snapshot(), "blackout": dict(blackout.state), "blackout_epoch": state["blackout_epoch"],
                            "safety": {"mode": mode, "fixtures": sorted(allowed_fixtures), "scenes": sorted(allowed_scenes),
                                       "store": sorted(store_execs), "master": safety["allow_master"] or mode == "full",
@@ -437,7 +437,13 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
 
     def scenes_msg():
         values, meta = scene_evidence.snapshot(sc["id"] for sc in cfg["scenes"])
-        return {"running": values, "running_meta": meta, "flashing": flashing_ids(), "faders": dict(scene_levels)}
+        panel_execs = panel_running_execs()
+        panel_running = {
+            sc["id"]: True
+            for sc in cfg["scenes"]
+            if panel_execs.get(sc["exec"]) == sc.get("identity")
+        }
+        return {"running": values, "running_meta": meta, "panel_running": panel_running, "flashing": flashing_ids(), "faders": dict(scene_levels)}
 
     def values_meta():
         attrs = sent_evidence.snapshot(k for k in sent_evidence.records if k.startswith("sent:"))[1]
@@ -805,6 +811,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             invalidate_scene_offers()
             invalidate_evidence()
             state["master"] = None
+            state["show_dirty"] = False
             state["read_freshness"] = dict.fromkeys(("fixtures", "ma2", "scenes"), False)
         state["show"] = show
         if history:
@@ -1348,13 +1355,18 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             scene = find(cfg["scenes"], action.get("id"))
             check_scene(scene["exec"])
         if a == "scene_go":
+            ex = scene["exec"]
+            need_fader = int(ex.split(".")[1]) < 100 and scene_levels.get(scene["id"], 0) <= 0
             if scene.get("kind") == "chaser":
-                ex = scene["exec"]
-                if int(ex.split(".")[1]) < 100 and scene_levels.get(scene["id"], 0) <= 0:
-                    result_meta["chaser_fader_raised"] = True
+                if need_fader:
+                    result_meta["scene_fader_raised"] = True
                     return [f"Executor {ex} At 100", f"Go Executor {ex}"], {}
                 return [f"Go Executor {ex}"], {}
-            return transition_lines(action, cfg, lambda ex: mode == "full" or ex in allowed_scenes, transition_owners), {}
+            t_lines = transition_lines(action, cfg, lambda e: mode == "full" or e in allowed_scenes, transition_owners)
+            if need_fader:
+                result_meta["scene_fader_raised"] = True
+                t_lines = [f"Executor {ex} At 100", *t_lines]
+            return t_lines, {}
         if a == "blackout":
             raise ActionError("Blackout выполняется отдельной транзакцией Grand Master")
         return build(action, {**cfg, "master": effective_master(settings, cfg), "speed_master": effective_speed_master(settings, cfg)}), {}
@@ -1374,8 +1386,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         # Keep invalidated owners for transition feedback. They never authorize Off.
         context = (state["plan_epoch"], state["show"].get("name"), cfg.get("show"), link._gen, link._stop_epoch)
         if scene_playbacks["context"] != context:
-            scene_playbacks.update(context=context, identities={})
+            scene_playbacks.update(context=context, identities={}, panel_running={})
         return scene_playbacks["identities"]
+
+    def panel_running_execs():
+        owned_scene_execs()
+        return scene_playbacks["panel_running"]
 
     def scene_release_reason(ex, identity):
         scene = next((sc for sc in cfg["scenes"] if sc["exec"] == ex), None)
@@ -1489,16 +1505,26 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                                     update_show(show_from(reply))
                                     check_show()
                                 return reply
-                            kind = "chaser" if scene.get("kind") == "chaser" else "manual"
+                            kind = ("chaser" if scene.get("kind") == "chaser"
+                                    else "desk" if scene.get("source") == "desk"
+                                    else "manual")
                             affected = {scene['exec']}
                             affected.update(line.rsplit(' ', 1)[-1] for line in lines if line.startswith('Masterfade '))
+                            scene_by_exec = {sc['exec']: sc for sc in cfg['scenes']}
                             for ex in sorted(affected):
-                                key = (link._gen, link._stop_epoch, state["plan_epoch"], state["show"].get("name"), ex, kind)
+                                ex_sc = scene_by_exec.get(ex)
+                                ex_kind = ("chaser" if ex == scene['exec'] and kind == "chaser"
+                                           else "desk" if (ex_sc or {}).get("source") == "desk"
+                                           else "manual")
+                                key = (link._gen, link._stop_epoch, state["plan_epoch"], state["show"].get("name"), ex, ex_kind)
                                 if time.monotonic() - confirmed_scene_execs.get(key, float('-inf')) < 120:
                                     continue
                                 cache_revision = scene_cache_revision[0]
                                 try:
-                                    await (confirm_chaser_scene if kind == "chaser" else confirm_manual_scene)(send_probe, ex)
+                                    verifier = (confirm_chaser_scene if ex_kind == "chaser"
+                                                else confirm_desk_scene if ex_kind == "desk"
+                                                else confirm_manual_scene)
+                                    await verifier(send_probe, ex)
                                 except Exception:
                                     confirmed_scene_execs.pop(key, None)
                                     raise
@@ -1532,6 +1558,41 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     state['master'] = round(restored, 1)
                     value_evidence.invalidate(['master'])
                     sent_evidence.observe('master', state['master'])
+                    # Optional software release on entering Blackout (LUMA UI): clears the Remote
+                    # programmer and turns off configured scene executors so moving heads smoothly
+                    # return to their fixture-default home position (just like lowering faders).
+                    if blackout.state['phase'] == 'active' and action.get("release") is True:
+                        if context == (state["plan_epoch"], link._gen, link._stop_epoch, state["show"]["name"]):
+                            ok_clr, _ = await link.send("ClearAll", gen=gen)
+                            if ok_clr:
+                                state["shown"], state["sent"], state["tracked"] = {}, {}, False
+                                state["panel_pos_cache"].clear()
+                                state["follow_last_sent"].clear()
+                                sent_evidence.invalidate([k for k in sent_evidence.records if k.startswith("sent:")])
+                                for session in sessions.values():
+                                    session["base"] = None
+                        panel_active = panel_running_execs()
+                        owned_active = owned_scene_execs()
+                        exec_order = list(dict.fromkeys(
+                            list(panel_active.keys()) + list(owned_active.keys()) + [str(sc["exec"]) for sc in cfg["scenes"]]
+                        ))
+                        for ex in exec_order:
+                            if context != (state["plan_epoch"], link._gen, link._stop_epoch, state["show"]["name"]):
+                                break
+                            ok_off, rep_off = await link.send(f"Off Executor {ex}", gen=gen)
+                            missing_exec = bool(re.search(r"no objects? found|nothing found|object does not exist|error\s*#14", rep_off or "", re.I))
+                            if ok_off or missing_exec:
+                                owned_active.pop(ex, None)
+                                panel_active.pop(ex, None)
+                                for sc in cfg["scenes"]:
+                                    if str(sc["exec"]) == ex:
+                                        scene_levels.pop(sc["id"], None)
+                            else:
+                                log.warning("blackout release: Off Executor %s не подтверждён: %s", ex, (rep_off or "").strip())
+                        scene_evidence.invalidate([sc["id"] for sc in cfg["scenes"]])
+                        await broadcast(scenes_msg())
+                        await broadcast(shown_msg())
+                        await broadcast({"faders": dict(scene_levels)})
                     dmx_wake.set()
                     return None
                 except (ActionError, OSError) as e:
@@ -1596,6 +1657,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 last_before = link.last
                 if starting:
                     owned_scene_execs().pop(scene['exec'], None)
+                    panel_running_execs().pop(scene['exec'], None)
                 ok, reply = await link.send(line, gen=gen, valid=can_send if release else still_current)
                 if reason:
                     if (op := operation.get()) and link.last is not last_before:
@@ -1606,13 +1668,17 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         skipped_off[release] = reason
                     continue
                 if stopping:
-                    owned_scene_execs().pop(line[len('Off Executor '):], None)
-                if starting and still_current() and scene.get('kind') in (None, '', 'scene'):
+                    off_ex = line[len('Off Executor '):]
+                    owned_scene_execs().pop(off_ex, None)
+                    panel_running_execs().pop(off_ex, None)
+                if starting and still_current():
                     last = link.last
                     uncertain = (last is not None and last is not last_before
                                  and last['cmd'] == line and last['status'] == 'unknown')
                     if ok or uncertain:
-                        owned_scene_execs()[scene['exec']] = scene['identity']
+                        if scene.get('kind') in (None, '', 'scene'):
+                            owned_scene_execs()[scene['exec']] = scene['identity']
+                        panel_running_execs()[scene['exec']] = scene['identity']
                 if not ok and scene is not None:
                     check_scene_intent(action)
                 if stages is not None:
@@ -1654,9 +1720,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 scene_levels[action["id"]] = round(float(action["v"]), 1)
                 await broadcast({"faders": dict(scene_levels)})
                 dmx_wake.set()
-            if result_meta.get("chaser_fader_raised"):
+            if result_meta.get("scene_fader_raised"):
                 scene_levels[action["id"]] = 100.0
                 await broadcast({"faders": dict(scene_levels)})
+            if a in ("scene_go", "scene_off"):
+                await broadcast(scenes_msg())
             remember(a, action, ids, values, s, result_meta)
             if a == "bpm_set":
                 await broadcast({"bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"]})
@@ -1941,6 +2009,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
 
     async def poll_running():
         """One shared reader. Exact configured addresses avoid guessed range boundaries."""
+        running_cap = {"gen": None, "supported": None, "next_probe": 0.0}
         while True:
             try:
                 try:
@@ -1954,6 +2023,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     continue
                 async with action_lock:
                     gen = link._gen
+                    if running_cap["gen"] != gen:
+                        running_cap.update(gen=gen, supported=None, next_probe=0.0)
                     previous_epoch = state["plan_epoch"]
                     if not await follow_desk_show(generation=gen, choose=True, quiet=True):
                         continue
@@ -1964,6 +2035,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     if show_block():
                         continue
                     scenes = [(sc["id"], str(sc["exec"])) for sc in cfg["scenes"]]
+                # Real grandMA2 3.9 List Executor never includes running/off columns.
+                # Once confirmed for this connection, avoid flooding Telnet with 30+ List Executor
+                # commands every 2 seconds — re-check occasionally instead.
+                if running_cap["supported"] is False and time.monotonic() < running_cap["next_probe"]:
+                    continue
                 for sid, ex in scenes:
                     # Yield between reads: user actions acquire the same lock first.
                     await asyncio.sleep(0)
@@ -1976,11 +2052,18 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         ok, reply = await link.send(f"List Executor {ex}", quiet=True)
                         if epoch != state["plan_epoch"] or gen != link._gen or not link.ready:
                             break
-                        parsed = parse_running(reply) if ok and not is_error_reply(reply) else {}
+                        clean_ok = ok and not is_error_reply(reply)
+                        parsed = parse_running(reply) if clean_ok else {}
                         if ex in parsed:
+                            running_cap["supported"] = True
                             scene_evidence.observe(sid, parsed[ex])
                         else:
                             scene_evidence.invalidate([sid])
+                            if clean_ok and running_cap["supported"] is not True and any(e == ex for e, _ in parse_executors(reply)):
+                                running_cap["supported"] = False
+                                running_cap["next_probe"] = time.monotonic() + max(15.0, poll_seconds * 5)
+                                spawn_broadcast(scenes_msg())
+                                break
                         spawn_broadcast(scenes_msg())
             except Exception:
                 log.exception("чтение статусов сцен не удалось")
@@ -2264,19 +2347,41 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         # A light command executed after this DMX sample was taken; discard stale bytes and re-read promptly.
                         dmx_cycle["index"] = (dmx_cycle["index"] - 1) % len(chunks)
                         return 0.05
-                    gm_nonce = uuid.uuid4().hex[:16]
-                    gm_ok = False
-                    if safety['mode'] == 'full' and span == chunks[0]:
+                    can_gm = safety['mode'] == 'full' or safety.get('allow_master') is True
+                    pending_gm = (
+                        dmx_cycle.get("gm_nonce")
+                        if (
+                            dmx_cycle.get("gm_gen") == (epoch, gen)
+                            and dmx_cycle.get("gm_blackout_epoch") == state["blackout_epoch"]
+                            and state.get("last_light_at", 0) <= dmx_cycle.get("gm_sampled_at", 0)
+                        )
+                        else None
+                    )
+                    if dmx_cycle.get("gm_nonce") and pending_gm is None:
+                        dmx_cycle["gm_nonce"] = None
+                    gm_nonce = pending_gm
+                    if can_gm and not gm_nonce and span == chunks[0]:
+                        cand = uuid.uuid4().hex[:16]
                         try:
-                            gm_ok, _ = await link.send(grand_probe_command(gm_nonce), quiet=True, gen=gen)
+                            gm_ok, _ = await link.send(grand_probe_command(cand), quiet=True, gen=gen)
+                            if gm_ok:
+                                gm_nonce = cand
+                                dmx_cycle["gm_nonce"] = cand
+                                dmx_cycle["gm_gen"] = (epoch, gen)
+                                dmx_cycle["gm_blackout_epoch"] = state["blackout_epoch"]
+                                dmx_cycle["gm_sampled_at"] = time.monotonic()
                         except (ActionError, OSError):
                             log.debug('Grand Master probe failed', exc_info=True)
                     ok, listvar = await link.send("ListVar", quiet=True, gen=gen)
-                    if gm_ok and ok:
+                    if gm_nonce and ok:
                         matches = re.findall(rf'(?m)^\s*(?:Global\s*:\s*)?\$PANELGM\s*=\s*"?{gm_nonce} (\d+(?:\.\d+)?)\s*%?"?[ \t]*\r?$', listvar)
                         if len(matches) == 1 and 0 <= float(matches[0]) <= 100:
                             state['master'] = round(float(matches[0]), 1)
                             value_evidence.observe('master', state['master'])
+                            dmx_cycle["gm_nonce"] = None
+                        elif pending_gm is not None:
+                            # Already waited a full cycle without seeing this nonce; clear so next sweep retries.
+                            dmx_cycle["gm_nonce"] = None
                     # ListVar retains other chunks indefinitely; only this chunk is evidence for this poll.
                     dmx = parse_dmx(listvar, span=span, nonce=nonce) if ok else {}
         finally:
@@ -2375,7 +2480,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 if not ok:
                     raise ActionError(reply.strip() or "ошибка пульта")
                 unrecognised += unrecognised_lines(reply)
-                incoming.extend(parse_executors(reply))
+                incoming.extend(parse_executors_meta(reply))
         scenes, added = merge_scenes(scenes, incoming)
         await confirm_scene_show(context)
         return scenes, added, unrecognised
@@ -3468,6 +3573,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             invalidate_scene_offers()
             await release_flashes()
             state["master"] = None
+            state["show_dirty"] = False
             state["read_freshness"] = dict.fromkeys(("fixtures", "ma2", "scenes"), False)
             state["loading"] = name
             invalidate_evidence()
@@ -3565,6 +3671,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             invalidate_scene_offers()
             await release_flashes()
             state["master"] = None
+            state["show_dirty"] = False
             state["read_freshness"] = dict.fromkeys(("fixtures", "ma2", "scenes"), False)
             state["loading"] = name
             invalidate_evidence()
@@ -3833,7 +3940,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                     listed, listvar = await link.send("ListVar")
                     if listed:
                         update_show(show_from(listvar))
-                    ok, reply = await link.send("SaveShow")
+                    save_timeout = max(link.timeout, 8.0) if link.timeout >= 1.0 else link.timeout
+                    ok, reply = await link.send("SaveShow", timeout=save_timeout)
+                    if ok:
+                        state["show_dirty"] = False
                 await broadcast(status_msg())
                 return {"ok": ok, "a": a, "reply": reply, "name": state["show"]["name"], **({} if ok else {"err": reply})}
             if a == "show_identify":
@@ -4343,9 +4453,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         )
                         ch_meta["direction"] = direction
                         ch_meta["step_fade"] = float(step_fade)
+                    save_extra = await maybe_save_show_after_write(action, gen)
                 await broadcast(config_msg())
                 await broadcast(scenes_msg())
-                return {"ok": True, "a": a, "scene": entry}
+                await broadcast(status_msg())
+                return {"ok": True, "a": a, "scene": entry, **save_extra}
             if a == "chaser_update":
                 async with action_lock:
                     if state["loading"]:
@@ -4504,9 +4616,11 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         )
                         ch_meta["direction"] = direction
                         ch_meta["step_fade"] = float(step_fade)
+                    save_extra = await maybe_save_show_after_write(action, gen)
                 await broadcast(config_msg())
                 await broadcast(scenes_msg())
-                return {"ok": True, "a": a, "scene": entry}
+                await broadcast(status_msg())
+                return {"ok": True, "a": a, "scene": entry, **save_extra}
             if a == "chaser_draft_start":
                 page = page_number(action, "page")
                 scope = action.get("scope", "selected")
@@ -4750,10 +4864,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             ch_meta["step_fade"] = float(step_fade)
                         chaser_draft_execs.discard(ex)
                         chaser_draft_box["current"] = None
+                        save_extra = await maybe_save_show_after_write(action, link._gen)
                         await broadcast(config_msg())
                         await broadcast(scenes_msg())
+                        await broadcast(status_msg())
                         await broadcast({"chaser_draft": None})
-                        return {"ok": True, "a": a, "scene": entry}
+                        return {"ok": True, "a": a, "scene": entry, **save_extra}
             if a == "chaser_draft_cancel":
                 async with action_lock:
                     draft = chaser_draft_box["current"]
@@ -4972,8 +5088,13 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                                                           "generation": entry["cue_generation"],
                                                           "covered_archives": sorted(identity_state.covered_archives)})
                         if clear_after and (mode == "full" or ex in allowed_scenes):
+                            if int(ex.split(".")[1]) < 100:
+                                ok_fd, _ = await link.send(f"Executor {ex} At 100", gen=gen)
+                                if ok_fd:
+                                    scene_levels[entry["id"]] = 100.0
                             ok_go, _ = await link.send(f"Goto Cue 1 Executor {ex} Fade 0", gen=gen)
                             if ok_go:
+                                panel_running_execs()[ex] = entry["identity"]
                                 ok_clr, _ = await link.send("ClearAll", gen=gen)
                                 if ok_clr:
                                     state["shown"].clear()
@@ -4986,10 +5107,13 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                                     cleared_programmer = True
                                     poll_wake.set()
                                     dmx_wake.set()
+                    save_extra = await maybe_save_show_after_write(action, gen)
                 await broadcast(config_msg())
+                await broadcast(status_msg())
                 if cleared_programmer:
+                    await broadcast(scenes_msg())
                     await broadcast(shown_msg())
-                return {"ok": False, "a": a, "err": label_error} if label_error else {"ok": True, "a": a}
+                return {"ok": False, "a": a, "err": label_error, **save_extra} if label_error else {"ok": True, "a": a, **save_extra}
             if a == "scenes_import":
                 async with action_lock:
                     if state["loading"]:
@@ -5024,6 +5148,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         if not ok:
                             raise ActionError(reply.strip() or "ошибка пульта")
                         scenes = [{**s, "label": label, "named": True} if s is scene else s for s in cfg["scenes"]]
+                        state["show_dirty"] = True
                     else:  # desk: true also deletes the executor on the console (owner 2026-10-21), else only the panel forgets it
                         if action.get("desk") is True:
                             await confirm_write_show(link._gen)
@@ -5034,11 +5159,13 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             ok, reply = await link.send(f'Delete Executor {scene["exec"]}')
                             if not ok:
                                 raise ActionError(reply.strip() or "ошибка пульта")
+                            state["show_dirty"] = True
                         scenes = [s for s in cfg["scenes"] if s is not scene]
                         scene_levels.pop(scene["id"], None)
                     save_working_plan({**cfg, "attrs": original_attrs, "scenes": scenes})
                     cfg["scenes"] = scenes
                 await broadcast(config_msg())
+                await broadcast(status_msg())
                 return {"ok": True, "a": a}
             if a in ("layout_save", "hall_save", "fixture_flag"):
                 async with action_lock:
@@ -5137,15 +5264,34 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
         app.state.last_send = time.monotonic()
         if not re.match(r"^(?:List|Get|Lua |cd |CD )", entry.get("cmd", "")):
             app.state.last_write = app.state.last_send
+        if entry.get("status") in ("sent", "unknown") and re.match(
+            r"^(?:Store|StoreLook|Copy|Delete|Label|Import|StepFade|Assign\s+(?:Executor|Cue|Fixture))\b",
+            entry.get("cmd", ""),
+            re.I,
+        ):
+            if not state.get("show_dirty"):
+                state["show_dirty"] = True
+                spawn_broadcast(status_msg())
         if entry.get("status") == "unknown":
             invalidate_evidence()
         spawn_broadcast({"last": entry})
 
+    async def maybe_save_show_after_write(action, gen):
+        state["show_dirty"] = True
+        if action.get("save_show") is True and safety["allow_show_save"] is True:
+            save_timeout = max(link.timeout, 8.0) if link.timeout >= 1.0 else link.timeout
+            ok_s, rep_s = await link.send("SaveShow", gen=gen, timeout=save_timeout)
+            if ok_s:
+                state["show_dirty"] = False
+                return {"show_saved": True}
+            return {"show_saved": False, "save_warning": rep_s.strip() or "SaveShow не выполнен"}
+        return {}
+
     link = MA2Link(ma2["host"], ma2["port"], ma2["user"], password, on_state, guard, ma2["require_prompt"],
                    re.compile(ma2["prompt_regex"].encode()) if ma2.get("prompt_regex") else PROMPT,
                    re.compile(ma2["login_ok_regex"]) if ma2.get("login_ok_regex") else LOGIN_OK,
-                   float(ma2.get("timeout", 2)), on_result, on_phase=lambda: spawn_broadcast(status_msg()),
-                   manual_only=live_luma)
+                   float(ma2.get("timeout", 4)), on_result, on_phase=lambda: spawn_broadcast(status_msg()),
+                   manual_only=HALL_TRIAL)
 
     # RDM discovery (spec, «Поиск RDM»): one coordinator owns the exact global On/Off lines and the state read.
     # Journal next to config: survives reload/restart, so an unconfirmed Off stays visible to every client.

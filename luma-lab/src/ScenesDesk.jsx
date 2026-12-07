@@ -8,7 +8,7 @@ import { Icon } from "./Icons.jsx";
 import { SceneCardSettings } from "./Scenes.jsx";
 import { useFlashHold } from "./ChaserBuilderModal.jsx";
 import { bridge, deskBankCount, sliceDeskBank, reorderSceneIds } from "./client.mjs";
-import { sceneActive } from "./model.mjs";
+import { sceneRunning } from "./model.mjs";
 
 function isCardControlTarget(target) {
   return Boolean(
@@ -361,7 +361,7 @@ export default function ScenesDesk({ state, filter }) {
   useEffect(() => setBank(0), [filter]);
   useEffect(() => setBank((b) => Math.min(b, count - 1)), [count]);
 
-  const active = all.filter((s) => sceneActive(state, s.id) === true);
+  const active = all.filter((s) => sceneRunning(state, s.id) === true);
   const offBlock = bridge.blockReason("scene_off");
   const goBlock = bridge.blockReason("scene_go");
   const faderBlock = bridge.blockReason("scene_fader");
@@ -437,7 +437,7 @@ export default function ScenesDesk({ state, filter }) {
 
           const kind = scene.kind || "scene";
           const flashMode = scene.flash_mode || "temp";
-          const on = sceneActive(state, scene.id) === true;
+          const on = sceneRunning(state, scene.id) === true;
           const flashing = isFlashing(scene.id);
           const label = scene.label || t("scenes.unnamed", { index: all.indexOf(scene) + 1 });
 

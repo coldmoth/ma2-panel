@@ -44,15 +44,32 @@ def new_scene(ex, label):
 def merge_scenes(existing, incoming):
     result = ordered_scenes(existing, True)
     index = {s['exec']: i for i, s in enumerate(result)}
-    incoming = {canonical_exec(ex): label for ex, label in incoming}
+    normalized = {}
+    for item in incoming:
+        if len(item) == 3:
+            ex, label, meta = item
+        else:
+            ex, label = item
+            meta = {}
+        normalized[canonical_exec(ex)] = (label, dict(meta or {}))
     added = 0
-    for ex, label in sorted(incoming.items(), key=lambda item: exec_key(item[0])):
+    for ex, (label, meta) in sorted(normalized.items(), key=lambda item: exec_key(item[0])):
         if ex in index:
             i = index[ex]
-            result[i] = {**result[i], 'label': label}
+            updated = {**result[i], 'label': label}
+            if meta.get('source') and not updated.get('source'):
+                updated['source'] = meta['source']
+            if meta.get('kind') == 'chaser' and updated.get('kind') in (None, '', 'scene'):
+                updated['kind'] = 'chaser'
+            result[i] = updated
         else:
             index[ex] = len(result)
-            result.append(new_scene(ex, label))
+            entry = new_scene(ex, label)
+            if meta.get('source'):
+                entry['source'] = meta['source']
+            if meta.get('kind'):
+                entry['kind'] = meta['kind']
+            result.append(entry)
             added += 1
     return result, added
 

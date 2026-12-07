@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { bridge, sceneLaunchAction } from "./client.mjs";
-import { blackoutKey, supports, sceneActive } from "./model.mjs";
+import { blackoutKey, supports, sceneRunning } from "./model.mjs";
 const layerSelector = 'dialog[open], details[data-shortcut-layer][open], [data-shortcut-layer]:not(details)';
 const editingSelector = 'input, textarea, select, iframe, details[open], [role="textbox"], [role="combobox"], [role="listbox"], [role="slider"], [role="spinbutton"], [role="separator"]';
 const ownsFocus = target => target?.isContentEditable || target?.closest?.(editingSelector);
@@ -128,7 +128,7 @@ export default function useHotkeys(options) {
         armed.current = result.armedAt;
         onArm(result.armedAt !== null);
         clearTimeout(armTimer.current);
-        if (result.send) act({ a: "blackout" });
+        if (result.send) act({ a: "blackout", release: true });
         else
           armTimer.current = setTimeout(() => {
             armed.current = null;
@@ -202,7 +202,7 @@ export default function useHotkeys(options) {
               });
             }
           } else {
-            act({ a: sceneLaunchAction(scene, sceneActive(state, scene.id)), id: scene.id, scene_identity: scene.identity, config_revision: state.config.revision });
+            act({ a: sceneLaunchAction(scene, sceneRunning(state, scene.id)), id: scene.id, scene_identity: scene.identity, config_revision: state.config.revision });
           }
         } else if (invalidSlots[index]) {
           e.preventDefault();

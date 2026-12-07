@@ -3,7 +3,7 @@ import asyncio
 import re
 import secrets
 
-from .commands import ActionError, fade_suffix, find, select_line
+from .commands import ActionError, PROMPT_PREFIX, fade_suffix, find, select_line
 
 
 def probe_command(ex, nonce):
@@ -98,7 +98,7 @@ async def confirm_manual_scene(send, ex):
     profile = await send(f'List Executor {ex}')
     if re.search(r'no objects? found|nothing found|object does not exist|error\s*#14', profile, re.I):
         raise ActionError(f'Слот Executor {ex} отсутствует в текущем шоу MA2 (возможно, шоу не было сохранено после записи)', code='scene_missing_on_desk', params={'executor': ex})
-    cleaned_raw = [re.sub(r'^(?:\s*\[[^\]]*\]>\s*)+', '', line) for line in profile.splitlines()]
+    cleaned_raw = [PROMPT_PREFIX.sub('', line) for line in profile.splitlines()]
     raw_rows = [line for line in cleaned_raw if re.match(rf'^\s*(?:Exec|Executor)\s+{re.escape(ex)}\s', line)]
     rows = [line.strip() for line in raw_rows]
     fields = re.findall(r'(?:^|\s)(Priority|SoftLTP|Chaser)=([^\s]+)', rows[0]) if len(rows) == 1 else []
@@ -114,17 +114,47 @@ async def confirm_manual_scene(send, ex):
         raise ActionError('не подтверждена одиночная ручная Cue 1 с LTP/Soft LTP без Cmd: запуск отменён')
 
 
+async def confirm_desk_scene(send, ex):
+    """Confirm an imported desk executor exists and is not a chaser.
+
+    Real grandMA2 3.9 List Executor omits SoftLTP when default/off and desk-authored
+    sequences commonly have multiple cues or fader executors (1.1..1.90).
+    """
+    profile = await send(f'List Executor {ex}')
+    if re.search(r'no objects? found|nothing found|object does not exist|error\s*#14', profile, re.I):
+        raise ActionError(f'Слот Executor {ex} отсутствует в текущем шоу MA2 (возможно, шоу не было сохранено после записи)', code='scene_missing_on_desk', params={'executor': ex})
+    cleaned_raw = [PROMPT_PREFIX.sub('', line) for line in profile.splitlines()]
+    raw_rows = [line for line in cleaned_raw if re.match(rf'^\s*(?:Exec|Executor)\s+{re.escape(ex)}\s', line)]
+    rows = [line.strip() for line in raw_rows]
+    if len(rows) != 1:
+        raise ActionError(f'Executor {ex} не подтверждён в ответе пульта: запуск отменён')
+    chaser_fields = re.findall(r'(?:^|\s)(Chaser)=([^\s]+)', rows[0])
+    if not chaser_fields and '=' not in rows[0]:
+        tab = dict(_parse_tabular_exec_options(cleaned_raw, raw_rows[0]))
+        if 'Chaser' in tab:
+            chaser_fields = [('Chaser', tab['Chaser'])]
+    if len(chaser_fields) > 1:
+        raise ActionError(f'Executor {ex}: неоднозначный параметр Chaser; запуск отменён')
+    if chaser_fields and chaser_fields[0][1].lower() in ('on', 'yes'):
+        raise ActionError(f'Executor {ex} является чейзером на пульте; переключите тип сцены на Chaser или повторите импорт сцен')
+
+
 async def confirm_chaser_scene(send, ex):
     profile = await send(f'List Executor {ex}')
     if re.search(r'no objects? found|nothing found|object does not exist|error\s*#14', profile, re.I):
         raise ActionError(f'Слот Executor {ex} отсутствует в текущем шоу MA2 (возможно, шоу не было сохранено после записи)', code='scene_missing_on_desk', params={'executor': ex})
-    lines = [re.sub(r'^(?:\s*\[[^\]]*\]>\s*)+', '', line) for line in profile.splitlines()]
+    lines = [PROMPT_PREFIX.sub('', line) for line in profile.splitlines()]
     rows = [line for line in lines if re.match(rf'^\s*(?:Exec|Executor)\s+{re.escape(ex)}\s', line)]
-    fields = re.findall(r'(?:^|\s)(Priority|SoftLTP|Chaser)=([^\s]+)', rows[0]) if len(rows) == 1 else []
-    if len(rows) == 1 and not fields and '=' not in rows[0]:
-        fields = _parse_tabular_exec_options(lines, rows[0])
-    options = dict(fields)
-    if len(fields) != 3 or len(options) != 3 or options.get('Chaser', '').lower() not in ('on', 'yes'):
+    if len(rows) != 1:
+        raise ActionError('не подтверждён Chaser: запуск отменён')
+    # Real grandMA2 3.9 List Executor omits SoftLTP on chasers when off/default
+    # (e.g. "Exec 1.101 ... Chaser=on Priority=Normal"), so require an unambiguous Chaser=on/yes.
+    chaser_fields = re.findall(r'(?:^|\s)(Chaser)=([^\s]+)', rows[0])
+    if not chaser_fields and '=' not in rows[0]:
+        tab = dict(_parse_tabular_exec_options(lines, rows[0]))
+        if 'Chaser' in tab:
+            chaser_fields = [('Chaser', tab['Chaser'])]
+    if len(chaser_fields) != 1 or chaser_fields[0][1].lower() not in ('on', 'yes'):
         raise ActionError('не подтверждён Chaser: запуск отменён')
 
 

@@ -197,6 +197,20 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [markerNotice]);
 
+  const [savingShow, setSavingShow] = useState(false);
+  const showDirty = state.status?.show_dirty === true;
+  const showSaveBlock = bridge.blockReason("show_save");
+  const saveShowQuick = async () => {
+    if (savingShow || showSaveBlock) return;
+    setSavingShow(true);
+    try {
+      await bridge.action({ a: "show_save" });
+    } catch (e) {
+      bridge.report(e);
+    } finally {
+      setSavingShow(false);
+    }
+  };
   const protectPlan = page === "layout" || !!groupEditor;
   const liveLuma = state.status?.live_luma === true || state.status?.hall_trial === true;
   const canProtect = state.connected && (state.status?.mock === true || liveLuma) && !!config;
@@ -592,6 +606,29 @@ export default function App() {
           {liveLuma && state.status?.manual && (
             <Action onClick={() => action({ a: "link_connect" })}>{t("shell.connectMa2")}</Action>
           )}
+          {ready && showDirty && (
+            showSaveBlock ? (
+              <span
+                className="show-dirty-pill readonly"
+                role="status"
+                title={t("shell.showDirtyBlockedTitle")}
+              >
+                <span className="show-dirty-dot" aria-hidden="true" />
+                <span>{t("shell.showDirtyUnsaved")}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="show-dirty-pill"
+                disabled={savingShow}
+                title={t("shell.showDirtyTitle")}
+                onClick={saveShowQuick}
+              >
+                <span className="show-dirty-dot" aria-hidden="true" />
+                <span>{savingShow ? t("shell.showDirtySaving") : t("shell.showDirtySave")}</span>
+              </button>
+            )
+          )}
         </div>
 
         {/* Desktop Centered Navigation Capsule (>= 960px, hidden on < 960px) */}
@@ -698,6 +735,7 @@ export default function App() {
               value={masterEvidence.value ?? null}
               evidence={masterEvidence.quality}
               disabled={!!masterBlock || blackoutActive || !!draft}
+              live={120}
               onCommit={(v) => action({ a: "master", v })}
             />
           </div>
@@ -705,7 +743,7 @@ export default function App() {
             className={`blackout ${blackoutActive ? "active" : ""} ${armed ? "armed" : ""}`}
             disabled={!!blackoutBlock}
             title={errorMessage(blackoutBlock, t)}
-            onClick={() => action({ a: "blackout" })}
+            onClick={() => action({ a: "blackout", release: true })}
           >
             <Icon name="power" size={16} />
             <span>

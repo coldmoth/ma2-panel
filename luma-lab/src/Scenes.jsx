@@ -12,7 +12,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Action, Range, Empty, Modal, useStored } from "./ui.jsx";
 import { Icon } from "./Icons.jsx";
 import { bridge, sceneLaunchAction, groupPlaybackScenes } from "./client.mjs";
-import { sceneActive } from "./model.mjs";
+import { sceneRunning, sceneRunningSource } from "./model.mjs";
 import { ChaserBuilderModal, useFlashHold } from "./ChaserBuilderModal.jsx";
 export { ChaserBuilderModal };
 const colors = [
@@ -84,14 +84,14 @@ function useSceneTransitions(state) {
   }, []);
   useEffect(() => {
     for (const id of [...stoppingIds]) {
-      if (sceneActive(state, id) === false) {
+      if (sceneRunning(state, id) !== true) {
         clearSceneStopping(id);
       }
     }
-    if (launchingId && sceneActive(state, launchingId) === true) {
+    if (launchingId && sceneRunning(state, launchingId) === true) {
       clearSceneLaunching(launchingId);
     }
-  }, [state.running, state.running_meta]);
+  }, [state.running, state.running_meta, state.panel_running]);
   useEffect(() => {
     for (const id of [...stoppingIds]) {
       clearSceneStopping(id);
@@ -107,7 +107,7 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
   const offBlock = bridge.blockReason("scene_off");
   const scenes = state.config?.scenes || [];
   let activeScenes = scenes.filter(
-    (scene) => sceneActive(state, scene.id) === true || stopping.has(scene.id),
+    (scene) => sceneRunning(state, scene.id) === true || stopping.has(scene.id),
   );
   if (!activeScenes.length && launching) {
     const nextScene = scenes.find((scene) => scene.id === launching);
@@ -148,7 +148,7 @@ export function LiveSceneBar({ state, slots = [], persistent = false, inert = fa
             const label = scene.label || t("scenes.unnamed", { index: index + 1 });
             const slot = slots.indexOf(scene.id) + 1;
             const isStopping = stopping.has(scene.id);
-            const isSwitching = launching === scene.id && sceneActive(state, scene.id) !== true;
+            const isSwitching = launching === scene.id && sceneRunning(state, scene.id) !== true;
             return (
               <div className="live-scene-pill" key={scene.id}>
                 {slot > 0 && <kbd title={t("shortcuts.sceneSlot", { slot })}>{slot}</kbd>}
@@ -341,7 +341,8 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
         const i = allScenes.indexOf(scene);
         const kind = scene.kind || "scene";
         const flashMode = scene.flash_mode || "temp";
-        const active = sceneActive(state, scene.id),
+        const active = sceneRunning(state, scene.id),
+          activeSource = sceneRunningSource(state, scene.id),
           flashing = isFlashing(scene.id),
           palette =
             kind === "flash"
@@ -458,7 +459,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
                       : pending === scene.id
                         ? t("scenes.pending")
                         : active === true
-                          ? t("scenes.active")
+                          ? t(activeSource === "panel" ? "scenes.activePanel" : "scenes.active")
                           : active === false
                             ? t("scenes.inactive")
                             : t("scenes.unknown")}
@@ -576,7 +577,7 @@ export function HallScenesPanel({
   const scenes = state.config?.scenes || [];
 
   const liveScenes = scenes.filter(
-    (scene) => sceneActive(state, scene.id) === true || stopping.has(scene.id),
+    (scene) => sceneRunning(state, scene.id) === true || stopping.has(scene.id),
   );
   const displayLive = liveScenes.length
     ? liveScenes
@@ -668,7 +669,7 @@ export function HallScenesPanel({
           {scenes.map((scene, i) => {
             const kind = scene.kind || "scene";
             const flashMode = scene.flash_mode || "temp";
-            const active = sceneActive(state, scene.id);
+            const active = sceneRunning(state, scene.id);
             const isLive = active === true;
             const flashing = isFlashing(scene.id);
             const isStopping = stopping.has(scene.id);
@@ -908,6 +909,8 @@ export function RecordSceneModal({ state, onClose }) {
   const [kind, setKind] = useState("scene");
   const [page, setPage] = useState(defaultPage);
   const [onlySelected, setOnlySelected] = useState(false);
+  const [autoSaveShow, setAutoSaveShow] = useStored("autoSaveShow", true);
+  const allowShowSave = state.status?.safety?.allow_show_save === true;
   const [requestId, setRequestId] = useState(null);
   const [localError, setLocalError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -1001,6 +1004,7 @@ export function RecordSceneModal({ state, onClose }) {
       token: slot.token,
       scope: onlySelected ? "selected" : "all",
       clear_after: true,
+      ...(allowShowSave && autoSaveShow ? { save_show: true } : {}),
     };
     try {
       if (onlySelected) {
@@ -1144,6 +1148,19 @@ export function RecordSceneModal({ state, onClose }) {
           {readyOffer && <small className="record-slot-safe">{t("scenes.recordNoOverwriteHint")}</small>}
           {slot?.state === "error" && (
             <p className="record-scene-err" role="alert">{slot.err || t("error.action_failed")}</p>
+          )}
+        </div>
+
+        <div className="record-save-show">
+          {allowShowSave ? (
+            <CheckboxInput
+              label={t("scenes.recordSaveShow")}
+              value={autoSaveShow}
+              isDisabled={saving}
+              onChange={setAutoSaveShow}
+            />
+          ) : (
+            <small className="muted">{t("scenes.recordSaveShowHint")}</small>
           )}
         </div>
 

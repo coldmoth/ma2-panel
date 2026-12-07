@@ -493,3 +493,26 @@ test('scene readback remains confirmed when selecting a head', async () => {
     assert.equal(displayed.quality[key], 'confirmed');
   }
 });
+
+test('panel_running keeps launched scenes visible when MA2 List Executor omits running status', async () => {
+  const { sceneActive, sceneRunning, sceneRunningSource } = await import('../src/model.mjs');
+  const c = connected();
+  c.receive({
+    running: { s1: null },
+    running_meta: { s1: { source: 'unknown', freshness: 'unknown', updated_at: null } },
+    panel_running: { s1: true },
+  });
+  assert.equal(sceneActive(c.state, 's1'), null);
+  assert.equal(sceneRunning(c.state, 's1'), true);
+  assert.equal(sceneRunningSource(c.state, 's1'), 'panel');
+  c.receive({
+    running: { s1: false },
+    running_meta: { s1: { source: 'ma2', freshness: 'fresh', updated_at: 2 } },
+    panel_running: { s1: true },
+  });
+  assert.equal(sceneRunning(c.state, 's1'), false);
+  assert.equal(sceneRunningSource(c.state, 's1'), 'ma2');
+  c.disconnected();
+  assert.deepEqual(c.state.panel_running, {});
+  assert.equal(sceneRunning(c.state, 's1'), null);
+});

@@ -106,8 +106,8 @@ def store_lines(ex: str, label: str) -> list[str]:
 
 
 ECHO = re.compile(r"(?i)\s*executing\s*:")  # MA2 3.9.60 starts every reply with "Executing : <the command>"
-PROMPT_PREFIX = re.compile(r"^(?:\s*(?:\[[^\]\r\n]+\]|[A-Za-z][A-Za-z0-9_.:/-]*)>/?\s*)+")
-PROMPT_ONLY = re.compile(r"^\s*(?:\[[^\]\r\n]+\]|[A-Za-z][A-Za-z0-9_.:/-]*)>/?\s*$")
+PROMPT_PREFIX = re.compile(r"^(?:\s*(?:[A-Za-z0-9_.:/-]*\[[^\]\r\n]+\](?:[ \t]+[A-Za-z0-9_.:/()-]+)?|[A-Za-z][A-Za-z0-9_.:/-]*)>/?\s*)+")
+PROMPT_ONLY = re.compile(r"^\s*(?:[A-Za-z0-9_.:/-]*\[[^\]\r\n]+\](?:[ \t]+[A-Za-z0-9_.:/()-]+)?|[A-Za-z][A-Za-z0-9_.:/-]*)>/?\s*$")
 DASH_SEP = re.compile(r"^\s*-{2,}(?:\s+-{2,})*\s*$")
 
 
@@ -173,8 +173,8 @@ EXEC_ROW = re.compile(r"\s*(?:(?:Executor|Exec)\s+)?(?:\d+\s+)?(\d+\.\d+)\s+(?:\
 EXEC_NAME_KV = re.compile(r"(?:^|\s)Name=(.*?)(?=\s+[A-Za-z][A-Za-z0-9_.]*=|$)")
 
 
-def parse_executors(reply: str) -> list[tuple[str, str]]:
-    """(exec, label) from a `List Executor` reply."""
+def parse_executors_meta(reply: str) -> list[tuple[str, str, dict]]:
+    """(exec, label, meta) from a `List Executor` reply, preserving Chaser=on and desk source."""
     found = []
     for line in _reply_lines(reply):
         if is_error_reply(line) or re.match(r"(?i)^(?:warning|no\.?\s+name)\b", line):
@@ -187,8 +187,16 @@ def parse_executors(reply: str) -> list[tuple[str, str]]:
         raw_label = kv_name[1] if kv_name else re.split(r"\s{2,}", body)[0]
         label = raw_label.replace('"', "").strip()
         if label:
-            found.append((m[1], label))
+            meta: dict = {"source": "desk"}
+            if re.search(r"(?:^|\s)Chaser=(?:on|yes)(?:\s|$)", body, re.I):
+                meta["kind"] = "chaser"
+            found.append((m[1], label, meta))
     return found
+
+
+def parse_executors(reply: str) -> list[tuple[str, str]]:
+    """(exec, label) from a `List Executor` reply."""
+    return [(ex, label) for ex, label, _ in parse_executors_meta(reply)]
 
 
 def can_move(fixture: dict, cfg: dict | None = None) -> bool:

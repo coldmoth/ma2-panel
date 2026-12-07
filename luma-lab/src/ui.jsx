@@ -89,14 +89,71 @@ export function Range({
   inputRef,
   showCaption = true,
   keyboardBasis,
+  live = 0,
 }) {
   const { t } = useLanguage();
   const [draft, setDraft] = useState(null);
+  const draftRef = useRef(null);
   const dragging = useRef(false);
   const keyBasis = useRef(null);
+  const lastLiveSent = useRef({ at: 0, value: null });
+  const liveTimer = useRef(null);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+
+  const setDraftVal = (v) => {
+    draftRef.current = v;
+    setDraft(v);
+  };
+
   useEffect(() => {
-    if (!dragging.current) setDraft(null);
+    if (!dragging.current) setDraftVal(null);
   }, [value, min, max, disabled]);
+
+  const flushCommit = (basis = null) => {
+    dragging.current = false;
+    if (liveTimer.current) {
+      clearTimeout(liveTimer.current);
+      liveTimer.current = null;
+    }
+    const v = draftRef.current;
+    if (v !== null && !disabledRef.current) {
+      if (!live || lastLiveSent.current.value !== v) {
+        onCommitRef.current(v, basis);
+      }
+      lastLiveSent.current = { at: 0, value: null };
+      setDraftVal(null);
+    } else {
+      lastLiveSent.current = { at: 0, value: null };
+    }
+  };
+
+  useEffect(() => {
+    const handleWindowUp = () => {
+      if (dragging.current) flushCommit();
+    };
+    const handleWindowCancel = () => {
+      if (dragging.current) {
+        dragging.current = false;
+        if (liveTimer.current) {
+          clearTimeout(liveTimer.current);
+          liveTimer.current = null;
+        }
+        lastLiveSent.current = { at: 0, value: null };
+        setDraftVal(null);
+      }
+    };
+    window.addEventListener("pointerup", handleWindowUp);
+    window.addEventListener("pointercancel", handleWindowCancel);
+    return () => {
+      window.removeEventListener("pointerup", handleWindowUp);
+      window.removeEventListener("pointercancel", handleWindowCancel);
+      if (liveTimer.current) clearTimeout(liveTimer.current);
+    };
+  }, [live]);
+
   const known = typeof value === "number",
     n = draft ?? (known ? value : min === 0 ? 0 : (min + max) / 2);
   const text =
@@ -105,13 +162,27 @@ export function Range({
       : value === "mixed"
         ? t("common.mixed")
         : "—";
-  const commit = (basis = null) => {
-    dragging.current = false;
-    if (draft !== null && !disabled) {
-      onCommit(draft, basis);
-      setDraft(null);
+
+  const scheduleLive = (nextVal) => {
+    if (!live || !dragging.current || disabledRef.current) return;
+    const now = Date.now();
+    const wait = live - (now - lastLiveSent.current.at);
+    if (wait <= 0) {
+      lastLiveSent.current = { at: now, value: nextVal };
+      onCommitRef.current(nextVal, null);
+    } else if (!liveTimer.current) {
+      liveTimer.current = setTimeout(() => {
+        liveTimer.current = null;
+        if (!dragging.current || disabledRef.current) return;
+        const latest = draftRef.current;
+        if (latest !== null && latest !== lastLiveSent.current.value) {
+          lastLiveSent.current = { at: Date.now(), value: latest };
+          onCommitRef.current(latest, null);
+        }
+      }, wait);
     }
   };
+
   return (
     <label className={`range-field ${disabled ? "disabled" : ""}`} title={title}>
       {showCaption && <span className="field-top">
@@ -133,13 +204,21 @@ export function Range({
         data-unknown={!known && draft === null}
         disabled={disabled}
         style={{ "--progress": `${((n - min) / (max - min)) * 100}%` }}
-        onPointerDown={() => {
+        onPointerDown={(e) => {
           keyBasis.current = null;
-          setDraft(null);
+          lastLiveSent.current = { at: 0, value: null };
+          setDraftVal(null);
           dragging.current = true;
+          try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch {}
         }}
-        onChange={(e) => setDraft(Number(e.target.value))}
-        onPointerUp={() => commit()}
+        onChange={(e) => {
+          const nextVal = Number(e.target.value);
+          setDraftVal(nextVal);
+          scheduleLive(nextVal);
+        }}
+        onPointerUp={() => {
+          if (dragging.current) flushCommit();
+        }}
         onKeyDown={(e) => {
           if (!keyboardBasis || !RANGE_KEYS.has(e.key)) return;
           const basis = keyboardBasis();
@@ -152,11 +231,21 @@ export function Range({
           if (!RANGE_KEYS.has(e.key) || (keyboardBasis && dragging.current)) return;
           const basis = keyBasis.current;
           keyBasis.current = null;
-          if (!keyboardBasis || (basis !== null && keyboardBasis() === basis)) commit(basis);
-          else setDraft(null);
+          if (!keyboardBasis || (basis !== null && keyboardBasis() === basis)) flushCommit(basis);
+          else setDraftVal(null);
         }}
-        onPointerCancel={() => { dragging.current = false; setDraft(null); }}
-        onBlur={() => { dragging.current = false; keyBasis.current = null; setDraft(null); }}
+        onPointerCancel={() => {
+          dragging.current = false;
+          if (liveTimer.current) { clearTimeout(liveTimer.current); liveTimer.current = null; }
+          lastLiveSent.current = { at: 0, value: null };
+          setDraftVal(null);
+        }}
+        onBlur={() => {
+          if (!dragging.current) {
+            keyBasis.current = null;
+            setDraftVal(null);
+          }
+        }}
       />
     </label>
   );

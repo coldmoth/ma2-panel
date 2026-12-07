@@ -50,6 +50,7 @@ export class BridgeClient {
       live: {},
       running: {},
       running_meta: {},
+      panel_running: {},
       values_meta: {},
       selected: [],
       selecting: false,
@@ -182,6 +183,7 @@ export class BridgeClient {
       live: {},
       running: {},
       running_meta: {},
+      panel_running: {},
       values_meta: {},
       history: this.staleHistory(),
       actionHistory: [],
@@ -216,7 +218,7 @@ export class BridgeClient {
       this.receipts = { values_meta: new Map(), running_meta: new Map() };
     }
     const patch = localPlanChanged
-      ? { faders: {}, running: {}, running_meta: {}, feedback: null, error: null, simulation: {}, sceneSlot: null, chaserDraft: null }
+      ? { faders: {}, running: {}, running_meta: {}, panel_running: {}, feedback: null, error: null, simulation: {}, sceneSlot: null, chaserDraft: null }
       : {};
     if (message.simulation && this.state.status?.mock === true)
       patch.simulation = message.simulation;
@@ -250,6 +252,7 @@ export class BridgeClient {
           shown: {},
           running: {},
           running_meta: {},
+          panel_running: {},
           values_meta: {},
           master: null,
           sceneSlot: null,
@@ -312,6 +315,8 @@ export class BridgeClient {
       patch.flashing = message.flashing;
     for (const key of ["running", "running_meta"])
       if (message[key]) patch[key] = { ...(patch[key] ?? this.state[key]), ...message[key] };
+    if (message.panel_running && Object.getPrototypeOf(message.panel_running) === Object.prototype)
+      patch.panel_running = { ...message.panel_running };
     for (const key of ["values_meta", "running_meta"])
       if (patch[key])
         for (const [id, meta] of Object.entries(patch[key])) {

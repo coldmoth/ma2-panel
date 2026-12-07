@@ -310,7 +310,7 @@ def make_guard(safety: dict, attr_names=None, export_cmd=None, export_extra=(), 
             return 'запись Cue вне разрешённой области'
         if line.startswith('Lua "local h=gma.show.getobj.handle(\'SpecialMaster 2.1\')'):
             from .scene_runtime import is_grand_probe_command
-            return None if safety['mode'] == 'full' and is_grand_probe_command(line) else 'недопустимое чтение Grand Master'
+            return None if (safety['mode'] == 'full' or safety.get('allow_master') is True) and is_grand_probe_command(line) else 'недопустимое чтение Grand Master'
         if re.match(r"store\s+group\b", low):
             valid = re.fullmatch(r'Store Group [1-9]\d* "[^";\x00-\x1f\x7f-\x9f]+"', line)
             return None if safety.get("allow_group_store") is True and valid else "запись группы заблокирована: allow_group_store и безопасная команда Store Group"

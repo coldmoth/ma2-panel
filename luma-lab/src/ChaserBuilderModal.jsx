@@ -232,6 +232,7 @@ export function ChaserBuilderModal({ state, onClose }) {
         direction,
         step_fade: stepFade,
         speed_master: state.speedMaster || "3.1",
+        ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       consumed.current = true;
       activeRequest.current = null;

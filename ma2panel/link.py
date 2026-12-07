@@ -20,8 +20,11 @@ LOGIN_OK = re.compile(r"(?i)logged\s*in")  # MA2 3.9: "Logged in as User 'Remote
 LOGIN_GUEST = re.compile(r"(?i)logged\s*in\s+as\s+user\s+'?guest'?\b")
 VALUE_LINE = re.compile(r"(At |Attribute )")
 # Matched on clean() text: MA2 3.9 wraps prompts like \x1b[32m[Group]>\x1b[37m\x1b[K,
-# and also uses bare/destination prompts like "Fixture>", "[Channel]>/", or "Root/LiveSetup>".
-PROMPT = re.compile(rb"(?m)^[ \t]*(?:\[[^\]\r\n]+\]|[A-Za-z][A-Za-z0-9_.:/-]*)>/?[ \t]*\Z")
+# and also uses bare/destination/mode prompts like "Fixture>", "[Channel]>/",
+# "Root/LiveSetup>", "BlindEdit[Fixture]>", or "[Fixture] LiveSetup>".
+PROMPT = re.compile(
+    rb"(?m)^[ \t]*(?:[A-Za-z0-9_.:/-]*\[[^\]\r\n]+\](?:[ \t]+[A-Za-z0-9_.:/()-]+)?|[A-Za-z][A-Za-z0-9_.:/-]*)>/?[ \t]*\Z"
+)
 # Menu contexts in which grandMA2 blocks remote commands (e.g. Patch & Fixture Schedule).
 MENU_PROMPT = re.compile(r"(?im)^[ \t]*\[(Setup|Patch|EditSetup)\]>/?[ \t]*$")
 # ANSI CSI/OSC/charset escape sequences and Telnet IAC negotiation (including IAC SB ... IAC SE subnegotiations):
@@ -350,7 +353,7 @@ class MA2Link:
         self.last = {"t": time.strftime("%H:%M:%S"), "cmd": cmd, "status": status, "text": self.mask(text)}
         self.on_result(self.last)
 
-    async def send(self, cmd: str, quiet: bool = False, gen: int | None = None, valid=None, *, before_write=None) -> tuple[bool, str]:
+    async def send(self, cmd: str, quiet: bool = False, gen: int | None = None, valid=None, *, before_write=None, timeout: float | None = None) -> tuple[bool, str]:
         """(ok, reply or reason). ok means status "sent". gen: the link generation the caller started under; a drop
         and reconnect in between refuses the line. valid is rechecked after
         waiting/draining. before_write runs synchronously after the final admission check."""
@@ -397,7 +400,7 @@ class MA2Link:
             if before_write is not None:
                 before_write()
             try:
-                reply, seen = await self._exchange(cmd, self.timeout)
+                reply, seen = await self._exchange(cmd, self.timeout if timeout is None else timeout)
                 reply = frame_reply(reply, cmd)
                 # Semantic errors do not complete a frame: its tail must be consumed
                 # before another line can leave this connection.

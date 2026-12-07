@@ -435,6 +435,18 @@ export function sceneActive(state, id) {
     : null;
 }
 
+export function sceneRunning(state, id) {
+  const confirmed = sceneActive(state, id);
+  if (confirmed !== null) return confirmed;
+  return state.panel_running?.[id] === true ? true : null;
+}
+
+export function sceneRunningSource(state, id) {
+  if (sceneActive(state, id) !== null) return "ma2";
+  if (state.panel_running?.[id] === true) return "panel";
+  return "unknown";
+}
+
 export const FOCUS_MARKER_ICONS = ["target", "piano", "mic", "person", "podium"];
 export const FOCUS_MARKER_COLORS = [
   "#f59e0b",

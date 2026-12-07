@@ -6568,4 +6568,42 @@ input[type="range"]:disabled {
 .settings-section-title > div { min-width: 0; padding-right: 28px; }
 
 .hall-scene-tile-bottom > * { min-width: 0; }
+
+.show-dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.show-dirty-pill:hover:not(:disabled):not(.readonly) {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(245, 158, 11, 0.72);
+}
+.show-dirty-pill:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+.show-dirty-pill.readonly {
+  cursor: default;
+}
+.show-dirty-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.75);
+}
+.record-save-show {
+  margin-top: 4px;
+}
 .hall-scene-stop-tag { overflow: hidden; }

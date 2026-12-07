@@ -464,6 +464,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
         direction,
         step_fade: stepFade,
         speed_master: state.speedMaster || "3.1",
+        ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       slotOffer.consumeOffer();
       onClose();
@@ -595,6 +596,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
         direction,
         step_fade: stepFade,
         speed_master: state.speedMaster || "3.1",
+        ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       onClose();
     } catch (e) {
@@ -634,6 +636,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
         direction,
         step_fade: stepFade,
         speed_master: state.speedMaster || "3.1",
+        ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       slotOffer.consumeOffer();
       onClose();
