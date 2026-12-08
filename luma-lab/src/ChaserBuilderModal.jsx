@@ -132,6 +132,7 @@ export function ChaserBuilderModal({ state, onClose }) {
 
   const [name, setName] = useState("");
   const [page, setPage] = useState(defaultPage);
+  const [speedMaster, setSpeedMaster] = useState(() => state.speedMaster || "3.2");
   const [steps, setSteps] = useState(() =>
     sourceCandidates.slice(0, 2).map((sc) => sc.id),
   );
@@ -179,10 +180,18 @@ export function ChaserBuilderModal({ state, onClose }) {
     try {
       await bridge.action({ a: "scene_slot_find", request: nextReq, page: pageInt });
     } catch (e) {
+      if (activeRequest.current !== nextReq) return;
       activeRequest.current = null;
       setLocalError(errorMessage(e, t) || e.message || String(e));
     }
   }
+
+  const autoPage = useRef(null);
+  useEffect(() => {
+    if (!validPage) { autoPage.current = null; cancelOffer(); return; }
+    if (!findBlock && autoPage.current !== pageInt) { autoPage.current = pageInt; findSlot(); }
+  }, [pageInt, validPage, !!findBlock]);
+  useEffect(() => () => cancelOffer(), [pageInt]);
 
   function addStep(sceneId) {
     if (steps.length >= 24) return;
@@ -231,7 +240,7 @@ export function ChaserBuilderModal({ state, onClose }) {
         source_scene_ids: steps,
         direction,
         step_fade: stepFade,
-        speed_master: state.speedMaster || "3.1",
+        speed_master: speedMaster,
         ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       consumed.current = true;
@@ -239,6 +248,7 @@ export function ChaserBuilderModal({ state, onClose }) {
       onClose();
     } catch (e) {
       consumed.current = true;
+      if (activeRequest.current !== nextReq) return;
       activeRequest.current = null;
       setRequestId(null);
       setLocalError(e.err || errorMessage(e, t) || e.message || String(e));
@@ -396,7 +406,8 @@ export function ChaserBuilderModal({ state, onClose }) {
           <div className="chaser-options-grid">
             <div>
               <span className="chaser-section-label">{t("scenes.chaserDirection")}</span>
-              <SegmentedControl
+              <SegmentedControl value={speedMaster} onChange={setSpeedMaster} label={t("scenes.speedMaster")} size="sm">{["3.1", "3.2", "3.3", "3.4"].map((id) => <SegmentedControlItem key={id} value={id} label={id} />)}</SegmentedControl>
+          <SegmentedControl
                 value={direction}
                 onChange={setDirection}
                 label={t("scenes.chaserDirection")}

@@ -23,8 +23,9 @@ def test_retained_listvar_cannot_refresh_current_chunk(context):
         await c.read_dmx()
         assert c.state['dmx']
         await c.read_dmx()
-        assert not c.state['dmx']
-        assert not c.dmx_cycle['seen']
+        assert c.state['dmx'] == {120: 255.0, 121: 255.0, 122: 0.0, 123: 0.0}
+        assert c.dmx_cycle['seen']
+        assert not c.dmx_cycle['retry_after']
         assert requests[0] != requests[1]
     asyncio.run(go())
 

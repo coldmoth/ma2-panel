@@ -156,7 +156,7 @@ def load_secret(folder: Path) -> str:
 
 
 DEFAULT_MASTER_CMD = "SpecialMaster 2.1 At {v}"
-DEFAULT_SPEED_MASTER = {"id": "3.1", "cmd": "SpecialMaster 3.1 At {bpm}"}
+DEFAULT_SPEED_MASTER = {"id": "3.2", "cmd": "SpecialMaster 3.2 At {bpm}"}
 
 
 def effective_speed_master(settings=None, cfg=None):
@@ -165,7 +165,7 @@ def effective_speed_master(settings=None, cfg=None):
         raw = (cfg or {}).get("speed_master")
     ident = raw.get("id") if isinstance(raw, dict) else None
     if not isinstance(ident, str) or not re.fullmatch(r"3\.(?:[1-9]|1[0-5])", ident):
-        ident = "3.1"
+        ident = DEFAULT_SPEED_MASTER["id"]
     return {"id": ident, "cmd": f"SpecialMaster {ident} At {{bpm}}"}
 LEGACY_MASTER_CMD = "Master 2.1 At {v}"
 

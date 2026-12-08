@@ -1,4 +1,4 @@
-import { intersectHallBeam3D } from "./beam3d.mjs";
+import { visibleHallBeamTarget } from "./beam3d.mjs";
 import { useLanguage } from "./Language.jsx";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -23,6 +23,7 @@ import {
   stageGeometry,
   computeSnap,
   rgbToHex,
+  visibleLitColor,
   displayValues,
   clamp,
   headBeamGeometry,
@@ -856,7 +857,7 @@ export default function Stage({
   function headDirection(f, v) {
     const spec = state.config?.attrs?.pan;
     if (v.pan == null || !spec) return null;
-    const base = Math.atan2((stageGeom.center[1] - f.y) * (hall?.d || 1), (stageGeom.center[0] - f.x) * (hall?.w || 1));
+    const base = ((fixtureAngle(f, "head", hall) - 90) * Math.PI) / 180;
     return base + (((v.pan - (f.beam?.home ?? 50)) / 100) * (spec.max - spec.min) * Math.PI) / 180 * (f.beam?.invert ? -1 : 1);
   }
 
@@ -976,7 +977,7 @@ export default function Stage({
     const v = values(f);
     const rawDim = typeof v.dim === "number" ? clamp(v.dim, 0, 100) : null;
     const isLit = editing ? !f.missing : !f.missing && !blackoutActive && rawDim !== null && rawDim > 0;
-    const activeColor = v.rgb ? rgbToHex(v.rgb) : "#c4b0ff";
+    const activeColor = visibleLitColor(v.rgb);
     const strokeColor = f.missing
       ? "#5f5d70"
       : editing
@@ -1016,7 +1017,7 @@ export default function Stage({
             const fz = fixtureZOf(shownF);
             const [floorX, floorY] = p(shownF.x, shownF.y, 0);
             const [sx, sy] = is3D ? p(shownF.x, shownF.y, fz) : [floorX, floorY];
-            const color = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
+            const color = visibleLitColor(v.rgb);
             const level = clamp(v.dim / 100, 0, 1);
             const staleFactor = v.source === "last" ? 0.34 : 1;
 
@@ -1052,7 +1053,7 @@ export default function Stage({
                   ? (tiltSpec.min ?? -135) + (clamp(v.tilt, 0, 100) / 100) * tiltSpan
                   : ((clamp(v.tilt, 0, 100) - 50) / 50) * 135;
               const absDeg = Math.abs(tiltDeg);
-              const hit = intersectHallBeam3D({ origin: { x: shownF.x, y: shownF.y, z: fz }, directionRad: direction, tiltDeg, hall });
+              const hit = visibleHallBeamTarget({ origin: { x: shownF.x, y: shownF.y, z: fz }, directionRad: direction, tiltDeg, hall });
               if (!hit) return null;
               const [tx, ty] = p(hit.x, hit.y, hit.z);
               const floorSpotOpacity = 1;
@@ -1687,17 +1688,10 @@ export default function Stage({
                 const hasZ = Number.isFinite(shownF.z);
                 const rawHit = (touchTarget ? 22 : kind === "par" ? 13 : 16) / editorScale;
                 const hit = editing ? rawHit : Math.min(22, rawHit);
-                const rawHeadDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
-                const headDir =
-                  rawHeadDir != null && typeof v.tilt === "number" && v.tilt < 50
-                    ? rawHeadDir + Math.PI
-                    : rawHeadDir;
-                const angle =
-                  fixtureAngle(shownF, kind, hall) +
-                  (headDir != null ? (headDir * 180) / Math.PI + 90 : 0) +
-                  (is3D ? camera.yaw : 0);
+                const headDir = !editing && kind === "head" ? headDirection(shownF, v) : null;
+                const angle = (headDir != null ? (headDir * 180) / Math.PI + 90 : fixtureAngle(shownF, kind, hall)) + (is3D ? camera.yaw : 0);
                 const isLit = !editing && !f.missing && !blackoutActive && typeof v.dim === "number" && v.dim > 0;
-                const glowColor = v.rgb ? rgbToHex(v.rgb) : "#b89ff5";
+                const glowColor = visibleLitColor(v.rgb);
                 const hitW = editing || touchTarget ? hit * 2 : kind === "bar" ? 46 : 34;
                 const hitH = editing || touchTarget ? hit * 2 : kind === "bar" ? 22 : 38;
                 const barRad = (angle * Math.PI) / 180;

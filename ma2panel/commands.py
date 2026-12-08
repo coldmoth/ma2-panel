@@ -175,7 +175,9 @@ EXEC_NAME_KV = re.compile(r"(?:^|\s)Name=(.*?)(?=\s+[A-Za-z][A-Za-z0-9_.]*=|$)")
 
 def parse_executors_meta(reply: str) -> list[tuple[str, str, dict]]:
     """(exec, label, meta) from a `List Executor` reply, preserving Chaser=on and desk source."""
+    from .scene_runtime import _parse_tabular_exec_options
     found = []
+    table_lines = [PROMPT_PREFIX.sub("", line) for line in reply.splitlines()]
     for line in _reply_lines(reply):
         if is_error_reply(line) or re.match(r"(?i)^(?:warning|no\.?\s+name)\b", line):
             continue
@@ -188,7 +190,8 @@ def parse_executors_meta(reply: str) -> list[tuple[str, str, dict]]:
         label = raw_label.replace('"', "").strip()
         if label:
             meta: dict = {"source": "desk"}
-            if re.search(r"(?:^|\s)Chaser=(?:on|yes)(?:\s|$)", body, re.I):
+            options = dict(_parse_tabular_exec_options(table_lines, line)) if "=" not in body else {}
+            if re.search(r"(?:^|\s)Chaser=(?:on|yes)(?:\s|$)", body, re.I) or options.get("Chaser", "").lower() in ("on", "yes"):
                 meta["kind"] = "chaser"
             found.append((m[1], label, meta))
     return found
@@ -694,18 +697,26 @@ def dmx_read_chunks(fixtures: list[dict], max_gap=4, chunk_size=DMX_CHUNK, *, in
     """Pack nearby addresses within each universe into bounded reads."""
     if chunk_size < 1:
         raise ValueError("chunk_size must be positive")
-    spans = []
-    for start, count in (dmx_intervals(fixtures) if intervals is None else intervals):
+    if intervals is None:
+        intervals = sorted((a, f["footprint"]) for f in fixtures
+                           if not f.get("missing") and (a := absolute(f.get("address")))
+                           and type(f.get("footprint")) is int and f["footprint"] > 0)
+    chunks = []
+    for start, count in sorted(intervals):
         end = start + count - 1
         while start <= end:
-            stop = min(end, ((start - 1) // 512 + 1) * 512)
-            if spans and (spans[-1][0] - 1) // 512 == (start - 1) // 512 and start - spans[-1][1] <= max_gap:
-                spans[-1] = (spans[-1][0], stop)
-            else:
-                spans.append((start, stop))
+            universe_end = ((start - 1) // 512 + 1) * 512
+            stop = min(end, universe_end, start + chunk_size - 1)
+            if chunks:
+                prev_start, prev_end = chunks[-1]
+                if ((prev_start - 1) // 512 == (start - 1) // 512
+                        and start - prev_end <= max_gap and max(stop, prev_end) - prev_start + 1 <= chunk_size):
+                    chunks[-1] = (prev_start, max(stop, prev_end))
+                    start = stop + 1
+                    continue
+            chunks.append((start, stop))
             start = stop + 1
-    return [(a, min(chunk_size, end - a + 1)) for start, end in spans
-            for a in range(start, end + 1, chunk_size)]
+    return [(start, end - start + 1) for start, end in chunks]
 
 
 def dmx_span(fixtures: list[dict]) -> tuple[int, int] | None:
@@ -749,7 +760,7 @@ def live_from_dmx(fixtures: list[dict], dmx: dict[int, float], dmx_map: dict) ->
             continue
         get = lambda key: dmx.get(start + spec[key] - 1) if spec.get(key) else None  # noqa: E731
         # A missing mapped byte is unknown, not an absent channel in the profile.
-        if any(spec.get(k) and get(k) is None for k in ("dim", "r", "g", "b", "shutter")):
+        if any(spec.get(k) and get(k) is None for k in ("dim", "r", "g", "b", "w", "shutter")):
             continue
         rgb = [get(k) for k in "rgb"]
         dim = get("dim")
@@ -757,7 +768,7 @@ def live_from_dmx(fixtures: list[dict], dmx: dict[int, float], dmx_map: dict) ->
             continue
         if dim is None and None in rgb:
             continue
-        rgb = [100.0, 100.0, 100.0] if None in rgb else [round(v / 2.55, 1) for v in rgb]
+        rgb = [100.0, 100.0, 100.0] if None in rgb else [round(min(255.0, v + (get("w") or 0)) / 2.55, 1) for v in rgb]
         level = round(dim / 2.55, 1) if dim is not None else max(rgb)
         if spec.get("shutter"):
             shutter = get("shutter")
@@ -775,8 +786,8 @@ def live_from_dmx(fixtures: list[dict], dmx: dict[int, float], dmx_map: dict) ->
 
 def check_dmx_map(spec) -> dict:
     """{dim, r, g, b}: channel numbers 1-64 or absent."""
-    if not isinstance(spec, dict) or set(spec) - {"dim", "r", "g", "b"}:
-        raise ActionError("каналы: dim, r, g, b")
+    if not isinstance(spec, dict) or set(spec) - {"dim", "r", "g", "b", "w"}:
+        raise ActionError("каналы: dim, r, g, b, w")
     if any(type(v) is not int or not 1 <= v <= 64 for v in spec.values()):
         raise ActionError("номер канала: целое 1-64")
     return spec

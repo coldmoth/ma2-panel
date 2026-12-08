@@ -29,6 +29,7 @@ _ERRORS = {
     'private': 'Нужен закрытый репозиторий с включёнными Issues.',
     'network': 'Ошибка связи с сервисом диагностики.', 'http': 'GitHub отклонил запрос.',
     'response': 'Некорректный ответ GitHub.', 'pending': 'Результат отправки пока неизвестен.',
+    'relay_rejected': 'Сервис отклонил отчёт.',
     'relay_http': 'Сервис диагностики временно не принимает отчёт.',
     'relay_response': 'Некорректная квитанция сервиса диагностики.',
     'relay_conflict': 'Сервис уже получил другой снимок с этим номером. Нужна проверка владельцем.',
@@ -409,7 +410,7 @@ class Uploader:
                     state = self._load()
                     current = state['reports'].get(state.get('current'))
                     configured = configured or self._uses_relay(current)
-                    if current and current['state'] != 'sent' and current['report_id'] != report_id:
+                    if current and current['state'] not in ('sent', 'rejected') and current['report_id'] != report_id:
                         return self._result(configured, current, 'busy')
                     row = state['reports'].get(report_id)
                     if row and row['state'] == 'sent':
@@ -530,7 +531,7 @@ class Uploader:
         from .diagnostic_relay import Relay
         state = self._load()
         current = state['reports'].get(state.get('current'))
-        if current and current['state'] != 'sent' and current['report_id'] != rid:
+        if current and current['state'] not in ('sent', 'rejected') and current['report_id'] != rid:
             return self._result(True, current, 'busy')
         row = state['reports'].get(rid)
         if row and row['state'] == 'sent':
@@ -551,6 +552,10 @@ class Uploader:
         try:
             receipt = Relay().put(rid, json.loads(row['body']))
         except UploadError as exc:
+            if exc.code == 'relay_rejected':
+                row = dict(row, state='rejected', auto_send=False, last_error=exc.code)
+                state['reports'][rid] = row
+                self._save(state)
             return self._result(True, row, exc.code)
         updated = dict(row, state='sent' if receipt['state'] == 'sent' else 'accepted')
         if receipt['state'] == 'sent':

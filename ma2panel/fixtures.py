@@ -126,7 +126,7 @@ def parse_export(xml_text: str, skipped: list | None = None) -> list[dict]:
 
 
 # MA2 attribute names of the plan's read-back; RGB fixtures in the MA2 library use COLORRGB1-3 for red, green, blue.
-TYPE_ATTRS = {"DIM": "dim", "COLORRGB1": "r", "COLORRGB2": "g", "COLORRGB3": "b"}
+TYPE_ATTRS = {"DIM": "dim", "COLORRGB1": "r", "COLORRGB2": "g", "COLORRGB3": "b", "COLORRGB5": "w", "COLORRGBW": "w", "COLORW": "w", "WHITE": "w"}
 
 
 def _float_attr(elem, key: str) -> float | None:
@@ -220,6 +220,10 @@ def parse_fixture_type(xml_text: str) -> dict:
                     ch_info["physto"] = pt
                 pos_channels[pos_key] = ch_info
         key = TYPE_ATTRS.get(attr.upper())
+        if attr_up == "COLORRGB4":
+            names = " ".join((child.get(k) or "") for child in e.iter() for k in ("name", "subattribute")).lower()
+            if "white" in names and not any(word in names for word in ("amber", "yellow", "uv")):
+                key = "w"
         # A wheel, CMY, white/amber emitter, or CT channel alone cannot prove white output from DMX dim.
         # Keep the rest of the profile (dim, footprint, strobe, pos, zoom, focus, and RGB when COLORRGB1..3 exist) usable.
         if attr.upper().startswith("COLOR") and key not in ("r", "g", "b"):

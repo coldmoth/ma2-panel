@@ -175,7 +175,7 @@ async def store_chaser_step_prog(send, dest, cue_num, commands):
     await send(f'Store Executor {dest} Cue {cue_num} /Source=Prog /Use=Active /CueOnly')
 
 
-async def finalize_chaser(send, dest, label, *, speed_master='3.1', step_fade=0, clear_after=True):
+async def finalize_chaser(send, dest, label, *, speed_master='3.2', step_fade=0, clear_after=True):
     if (not isinstance(speed_master, str)
             or not re.fullmatch(r'3\.(?:[1-9]|1[0-5])', speed_master)
             or isinstance(step_fade, bool) or not isinstance(step_fade, (int, float))
@@ -191,7 +191,7 @@ async def finalize_chaser(send, dest, label, *, speed_master='3.1', step_fade=0,
     await confirm_chaser_scene(send, dest)
 
 
-async def create_chaser(send, dest, label, source_execs, *, speed_master='3.1', step_fade=0):
+async def create_chaser(send, dest, label, source_execs, *, speed_master='3.2', step_fade=0):
     if (not 2 <= len(source_execs) <= 24 or not isinstance(speed_master, str)
             or not re.fullmatch(r'3\.(?:[1-9]|1[0-5])', speed_master)
             or isinstance(step_fade, bool) or not isinstance(step_fade, (int, float))

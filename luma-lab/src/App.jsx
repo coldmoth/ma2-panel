@@ -25,7 +25,7 @@ import { recordTap } from "./bpm.mjs";
 import Settings, { LegacyFrame } from "./Settings.jsx";
 import OnboardingWizard from "./OnboardingWizard.jsx";
 import useHotkeys from "./useHotkeys.jsx";
-import { commonValue, displayValues, rgbToHex, resolveFollowTargets } from "./model.mjs";
+import { commonValue, displayValues, rgbToHex, resolveFollowTargets, parseNavState, formatNavHash } from "./model.mjs";
 import { useLanguage } from "./Language.jsx";
 import { errorMessage } from "./errors.mjs";
 
@@ -45,8 +45,23 @@ export default function App() {
   const { t } = useLanguage();
   const inspectorSize = useInspectorSize();
   const state = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot);
-  const [page, setPage] = useState("hall");
-  const [settingsTab, setSettingsTab] = useState("interface");
+  const initialNav = useRef(null);
+  if (!initialNav.current) {
+    let storedPage, storedTab;
+    try { storedPage = sessionStorage.getItem("luma.page"); storedTab = sessionStorage.getItem("luma.settingsTab"); } catch {}
+    initialNav.current = parseNavState(window.location.hash, storedPage, storedTab);
+  }
+  const [page, setPage] = useState(() => initialNav.current.page);
+  const [settingsTab, setSettingsTab] = useState(() => initialNav.current.settingsTab);
+  useEffect(() => {
+    try { sessionStorage.setItem("luma.page", page); sessionStorage.setItem("luma.settingsTab", settingsTab); } catch {}
+    window.history.replaceState(null, "", formatNavHash(page, settingsTab));
+  }, [page, settingsTab]);
+  useEffect(() => {
+    const sync = () => { const nav = parseNavState(window.location.hash, page, settingsTab); setPage(nav.page); setSettingsTab(nav.settingsTab); };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, [page, settingsTab]);
   const [top, setTop] = useStored("topView", false);
   const [ids, setIds] = useStored("showIds", true);
   const [beams, setBeams] = useStored("showBeams", true);

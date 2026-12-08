@@ -245,11 +245,11 @@ def test_parse_fixture_type_real_ma2_3963_five_hall_profiles_and_live_dmx():
         # 2: Mini-B at 21 (r=1, g=2, b=3, shutter=6 -> open (2) = 210, dim=7)
         21: 0, 22: 255, 23: 0, 26: 210, 27: 128,
         # 3: Oxygen at 41 (dim=5, shutter=7 -> open (5) = 250, r=8, g=9, b=10)
-        45: 255, 47: 250, 48: 0, 49: 0, 50: 255,
+        45: 255, 47: 250, 48: 0, 49: 0, 50: 255, 52: 0,
         # 4: ARTIST_FRESNEL at 61 (dim=1, r=2, g=3, b=4, shutter=8)
         61: 51, 62: 255, 63: 255, 64: 255, 68: 128,
         # 5: PAR 14X15 SLIM at 81 (dim=1, r=2, g=3, b=4, shutter=8)
-        81: 255, 82: 255, 83: 0, 84: 255, 88: 255,
+        81: 255, 82: 255, 83: 0, 84: 255, 86: 0, 88: 255,
     }
     live = live_from_dmx(fixtures, dmx, dmx_map)
     assert live == {

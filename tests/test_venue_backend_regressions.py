@@ -12,7 +12,7 @@ from ma2panel.commands import ActionError
 def test_read_chunks_pack_gaps_and_respect_universe():
     fixtures = [{'address': '1.001', 'footprint': 9}, {'address': '1.011', 'footprint': 9},
                 {'address': '1.510', 'footprint': 3}, {'address': '2.001', 'footprint': 4}]
-    assert dmx_read_chunks(fixtures, chunk_size=12) == [(1, 12), (13, 7), (510, 3), (513, 4)]
+    assert dmx_read_chunks(fixtures, chunk_size=12) == [(1, 9), (11, 9), (510, 3), (513, 4)]
 
 
 @pytest.mark.parametrize('version', ['3.6.0-beta.2+abcdef1', '3.6.0-rc.1+abcdef1'])

@@ -6548,7 +6548,9 @@ input[type="range"]:disabled {
 .scene-card, .hall-scene-tile, .hall-scenes-panel, .live-scenes-bar, .scenes-toolbar, .top-nav.main-nav, .stage-panel, .settings-section, .prep-card { border-radius: var(--radius-container, 12px); }
 .top-nav.main-nav button, .undo-btn, .grandmaster, .blackout, .bpm-control, .header-help-btn, .hall-tool, .scene-stop-btn, .scene-flash-bolt, .scene-card-gear, .hall-scene-flash-btn, .hall-scene-stop-tag, .dock-selection-pill { border-radius: var(--radius-element, 8px); }
 .scene-card-top { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 11px 12px 0; color: var(--sub); }
-.scene-card-top .scene-kind-chip { position: static; }
+.scene-card-top .scene-kind-chip, .scene-detail .scene-kind-chip, .desk-channel-top .scene-kind-chip { position: static; }
+button.scene-kind-chip { cursor: pointer; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); color: var(--sub); }
+button.scene-kind-chip:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.34); color: var(--text); }
 .scene-card-top .scene-hotkey { margin-left: auto; }
 .scene-card-top > svg:last-child { margin-left: auto; }
 .scene-card-top .scene-hotkey + svg { margin-left: 0; }

@@ -13,9 +13,9 @@ def test_speed_and_chaser_guards():
     guard = make_guard(safety)
     assert guard('SpecialMaster 3.1 At 120')
     safety['allow_speed'] = True
-    assert guard('SpecialMaster 3.1 At 15') is None
-    assert guard('SpecialMaster 3.1 At 300') is None
-    assert guard('SpecialMaster 3.1 At 301')
+    assert guard('SpecialMaster 3.2 At 15') is None
+    assert guard('SpecialMaster 3.2 At 300') is None
+    assert guard('SpecialMaster 3.2 At 301')
     assert guard('Temp On Executor 1.101') is None
     assert guard('Flash Off Executor 1.103')
     assert guard('Copy Cue 1 Executor 1.101 At Cue 24 Executor 1.102 /CueOnly') is None
@@ -81,10 +81,10 @@ def test_bpm_set_and_flash_lifecycle_and_disconnect(bridge_cfg):
         sc1 = {"id": "s1", "exec": "1.101"}
         sc2 = {"id": "s2", "exec": "1.102"}
 
-        # 1. BPM set sends SpecialMaster 3.1 At 132 and updates mock.speed_bpm
+        # 1. BPM set sends SpecialMaster 3.2 At 132 and updates mock.speed_bpm
         r_bpm = ask(ws, {"a": "bpm_set", "bpm": 132})
         assert r_bpm["ok"], r_bpm
-        assert "SpecialMaster 3.1 At 132" in mock.received
+        assert "SpecialMaster 3.2 At 132" in mock.received
         assert mock.speed_bpm == 132.0
         assert not ask(ws, {"a": "bpm_set", "bpm": 10})["ok"]
         assert not ask(ws, {"a": "bpm_set", "bpm": 400})["ok"]

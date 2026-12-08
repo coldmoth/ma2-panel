@@ -80,12 +80,19 @@ function useSlotOffer(state, pageInt, validPage, t) {
       await bridge.action({ a: "scene_slot_find", request: nextReq, page: pageInt });
       return nextReq;
     } catch (e) {
+      if (activeRequest.current !== nextReq) return;
       activeRequest.current = null;
       setSlotError(errorMessage(e, t) || e.message || String(e));
       return null;
     }
   }, [validPage, findBlock, cancelOffer, pageInt, t]);
 
+  const autoPage = useRef(null);
+  useEffect(() => {
+    if (!validPage) { autoPage.current = null; cancelOffer(); return; }
+    if (!findBlock && autoPage.current !== pageInt) { autoPage.current = pageInt; findSlot(); }
+  }, [pageInt, validPage, !!findBlock]);
+  useEffect(() => () => cancelOffer(), [pageInt]);
   const searching = slot?.state === "searching";
   const readyOffer = slot?.state === "ready" && slot.exec && slot.token;
   return { slot, searching, readyOffer, findBlock, slotError, findSlot, cancelOffer, resetOffer, consumeOffer };
@@ -134,6 +141,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
   // Shared save settings
   const [name, setName] = useState("");
   const [page, setPage] = useState(defaultPage);
+  const [speedMaster, setSpeedMaster] = useState(() => state.speedMaster || "3.2");
   const [direction, setDirection] = useState("forward");
   const [stepFade, setStepFade] = useState(20);
   const [localError, setLocalError] = useState("");
@@ -463,7 +471,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
         steps: generated.steps,
         direction,
         step_fade: stepFade,
-        speed_master: state.speedMaster || "3.1",
+        speed_master: speedMaster,
         ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       slotOffer.consumeOffer();
@@ -595,7 +603,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
         label: trimmedName,
         direction,
         step_fade: stepFade,
-        speed_master: state.speedMaster || "3.1",
+        speed_master: speedMaster,
         ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       onClose();
@@ -635,7 +643,7 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
         source_scene_ids: sceneSteps,
         direction,
         step_fade: stepFade,
-        speed_master: state.speedMaster || "3.1",
+        speed_master: speedMaster,
         ...(state.status?.safety?.allow_show_save === true && localStorage.getItem("luma.autoSaveShow") !== "false" ? { save_show: true } : {}),
       });
       slotOffer.consumeOffer();
@@ -670,7 +678,8 @@ export default function ChaserStudio({ state, onClose, onOverlayChange }) {
         )}
       </div>
       <div className="chaser-slot-controls">
-        <NumberInput
+        <SegmentedControl value={speedMaster} onChange={setSpeedMaster} label={t("scenes.speedMaster")} size="sm">{["3.1", "3.2", "3.3", "3.4"].map((id) => <SegmentedControlItem key={id} value={id} label={id} />)}</SegmentedControl>
+          <NumberInput
           label={t("scenes.recordPage")}
           value={page}
           min={1}

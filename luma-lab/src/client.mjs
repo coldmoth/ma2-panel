@@ -58,7 +58,7 @@ export class BridgeClient {
       feedback: null,
       master: null,
       bpm: null,
-      speedMaster: "3.1",
+      speedMaster: "3.2",
       flashing: [],
       simulation: {},
     };
@@ -385,9 +385,9 @@ export class BridgeClient {
             if (cur.requestId && this.pending.has(cur.requestId)) continue;
             if (Number.isFinite(cur.ackReadbackAt) && !(liveMeta.updated_at > cur.ackReadbackAt)) continue;
             // Short grace window after ACK for dim/rgb so an already-in-flight pre-command DMX sample cannot bounce the slider back.
-            if ((key === "dim" || key === "rgb") && Date.now() - (cur.ackAt ?? cur.sentAt ?? 0) < 1800) {
-              const matches = key === "dim"
-                ? typeof value === "number" && typeof cur.value === "number" && Math.abs(value - cur.value) <= 1.5
+            if ((key === "dim" || key === "rgb" || ((key === "pan" || key === "tilt") && cur.intent !== "jog")) && Date.now() - (cur.ackAt ?? cur.sentAt ?? 0) < (key === "pan" || key === "tilt" ? 2500 : 1800)) {
+              const matches = key !== "rgb"
+                ? typeof value === "number" && typeof cur.value === "number" && Math.abs(value - cur.value) <= (key === "dim" ? 1.5 : 1.0)
                 : Array.isArray(value) && Array.isArray(cur.value) && value.length === 3 &&
                   value.every((c, i) => Math.abs(c - cur.value[i]) <= 2);
               if (!matches) continue;

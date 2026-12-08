@@ -15,6 +15,7 @@ import {
   currentDimmer,
   dimmerSupportCount,
   rgbToHex,
+  visibleLitColor,
   hexToRGB,
   hsvToHex,
   hexToHSV,
@@ -743,7 +744,7 @@ export default function Inspector({
 
   const val = (key) => commonValue(values, key);
   const rgb = val("rgb");
-  const hex = Array.isArray(rgb) ? rgbToHex(rgb) : null;
+  const hex = val("dim") > 0 ? visibleLitColor(rgb) : Array.isArray(rgb) ? rgbToHex(rgb) : null;
   const kind = visuals[f.id] || fixtureKind(f);
   const fresh = values.every((v) => v.source === "readback");
   const headerEvidence = fresh

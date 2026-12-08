@@ -283,6 +283,20 @@ export function SceneCardSettings({ scene, disabled }) {
   );
 }
 
+export function SceneKindSwitcher({ scene }) {
+  const { t } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const kind = scene.kind || "scene";
+  const block = bridge.blockReason("scene_kind_set");
+  const label = kind === "flash" ? "Flash" : t({ scene: "scenes.kindScene", layer: "scenes.kindLayer", chaser: "scenes.kindChaser" }[kind] || "scenes.kindScene");
+  const stop = (e) => e.stopPropagation();
+  return <span onClick={stop} onPointerDown={stop} onPointerUp={stop} onDoubleClick={stop}>
+    <Popover isOpen={open} onOpenChange={setOpen} placement="below" presentation="popover" padding={3} width={280} label={t("scenes.kindLabel")} content={open && <div onClick={stop} onPointerDown={stop} onPointerUp={stop}><SegmentedControl value={kind} onChange={(next) => { if (!block) { bridge.action({ a: "scene_kind_set", id: scene.id, kind: next }).catch((e) => bridge.report(e)); setOpen(false); } }} label={t("scenes.kindLabel")} size="sm">{["scene", "layer", "chaser"].map((k) => <SegmentedControlItem key={k} value={k} label={t({scene:"scenes.kindScene",layer:"scenes.kindLayer",chaser:"scenes.kindChaser"}[k])} />)}</SegmentedControl></div>}>
+      <button type="button" className={`scene-kind-chip ${kind}`} disabled={!!block}>{label}</button>
+    </Popover>
+  </span>;
+}
+
 export function SceneCards({ state, slots, full = false, filter = "all" }) {
   const { t } = useLanguage();
   const [pending, setPending] = useState(null);
@@ -418,6 +432,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
               </button>
               <div className={`scene-detail ${!full ? "compact" : ""} ${flashing ? "is-live" : ""}`}>
                 <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
+                <SceneKindSwitcher scene={scene} />
                 {full && <SceneCardSettings scene={scene} disabled={false} />}
               </div>
             </Card>
@@ -495,6 +510,7 @@ export function SceneCards({ state, slots, full = false, filter = "all" }) {
             )}
             <div className={`scene-detail ${!full ? "compact" : ""} ${active === true || isStopping || flashing ? "is-live" : ""}`}>
               <span className="scene-detail-meta" title={t("scenes.executorHint", { executor: scene.exec })}>{scene.exec}</span>
+              <SceneKindSwitcher scene={scene} />
               <div className="scene-detail-actions">
                 <button
                   type="button"

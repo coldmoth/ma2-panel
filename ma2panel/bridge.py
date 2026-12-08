@@ -1511,7 +1511,8 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             affected = {scene['exec']}
                             affected.update(line.rsplit(' ', 1)[-1] for line in lines if line.startswith('Masterfade '))
                             scene_by_exec = {sc['exec']: sc for sc in cfg['scenes']}
-                            for ex in sorted(affected):
+                            ordered_affected = [scene['exec'], *(ex for ex in sorted(affected) if ex != scene['exec'])]
+                            for ex in ordered_affected:
                                 ex_sc = scene_by_exec.get(ex)
                                 ex_kind = ("chaser" if ex == scene['exec'] and kind == "chaser"
                                            else "desk" if (ex_sc or {}).get("source") == "desk"
@@ -1525,11 +1526,44 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                                                 else confirm_desk_scene if ex_kind == "desk"
                                                 else confirm_manual_scene)
                                     await verifier(send_probe, ex)
+                                except ActionError as exc:
+                                    confirmed_scene_execs.pop(key, None)
+                                    if ex == scene['exec'] and scene.get("kind") in (None, ""):
+                                        try:
+                                            await confirm_chaser_scene(send_probe, ex)
+                                        except Exception:
+                                            raise exc from None
+                                        upgraded = {**scene, "kind": "chaser"}
+                                        updated_scenes = [upgraded if sc["id"] == scene["id"] else sc for sc in cfg["scenes"]]
+                                        save_working_plan({**cfg, "attrs": original_attrs, "scenes": updated_scenes})
+                                        cfg["scenes"] = updated_scenes
+                                        scene = upgraded
+                                        action = {**action, "config_revision": revision_token()}
+                                        if op := operation.get():
+                                            op["result_revision"] = revision_token()
+                                        await broadcast(config_msg())
+                                        transition_owners.clear()
+                                        need_fader = int(ex.split(".")[1]) < 100 and scene_levels.get(scene["id"], 0) <= 0
+                                        if need_fader:
+                                            result_meta["scene_fader_raised"] = True
+                                            lines = [f"Executor {ex} At 100", f"Go Executor {ex}"]
+                                        else:
+                                            lines = [f"Go Executor {ex}"]
+                                        chaser_key = (link._gen, link._stop_epoch, state["plan_epoch"], state["show"].get("name"), ex, "chaser")
+                                        confirmed_scene_execs[chaser_key] = time.monotonic()
+                                        break
+                                    raise
                                 except Exception:
                                     confirmed_scene_execs.pop(key, None)
                                     raise
                                 if scene_cache_revision[0] == cache_revision:
                                     confirmed_scene_execs[key] = time.monotonic()
+                            if scene.get("kind") == "chaser" and (state["bpm"] is None or state["bpm"] <= 0):
+                                chaser_sm = (scene.get("chaser") or {}).get("speed_master") or effective_speed_master(settings, cfg)["id"]
+                                bpm_line = f"SpecialMaster {chaser_sm} At 120"
+                                if not guard(bpm_line):
+                                    lines = [bpm_line, *lines]
+                                    result_meta["auto_bpm"] = 120.0
                         check_scene_intent(action)
                 except ActionError as e:
                     if scene is not None:
@@ -1726,7 +1760,9 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             if a in ("scene_go", "scene_off"):
                 await broadcast(scenes_msg())
             remember(a, action, ids, values, s, result_meta)
-            if a == "bpm_set":
+            if result_meta.get("auto_bpm"):
+                state["bpm"] = result_meta["auto_bpm"]
+            if a == "bpm_set" or result_meta.get("auto_bpm"):
                 await broadcast({"bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"]})
             if a == "focus_follow":
                 state["last_follow_at"] = time.monotonic()
@@ -2178,7 +2214,7 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
     def dmx_ttl():
         count = len(current_dmx_chunks())
         cycle = dmx_cycle["seconds"] or 0.0
-        return max(6.0, min(30.0, max(count * 1.25, cycle * 1.8 + 1.5))) if count > 4 or cycle > 3.5 else 6.0
+        return max(12.0, min(45.0, max(count * 2.0, cycle * 2.5 + 3.0))) if count > 4 or cycle > 3.5 else 6.0
 
     def expire_dmx():
         before = dict(state["dmx"])
@@ -2345,8 +2381,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         return dmx_seconds
                     if state.get("last_light_at", 0) > sampled_at:
                         # A light command executed after this DMX sample was taken; discard stale bytes and re-read promptly.
-                        dmx_cycle["index"] = (dmx_cycle["index"] - 1) % len(chunks)
+                        rewinds = dmx_cycle.setdefault("rewinds", {})
+                        if not rewinds.get(span):
+                            rewinds[span] = 1
+                            dmx_cycle["index"] = (dmx_cycle["index"] - 1) % len(chunks)
+                        else:
+                            rewinds.pop(span, None)
                         return 0.05
+                    dmx_cycle.setdefault("rewinds", {}).pop(span, None)
                     can_gm = safety['mode'] == 'full' or safety.get('allow_master') is True
                     pending_gm = (
                         dmx_cycle.get("gm_nonce")
@@ -2384,6 +2426,14 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             dmx_cycle["gm_nonce"] = None
                     # ListVar retains other chunks indefinitely; only this chunk is evidence for this poll.
                     dmx = parse_dmx(listvar, span=span, nonce=nonce) if ok else {}
+            if ok and not refused and not dmx and not re.search(
+                rf'PANELDMX{span[0]}\s*=\s*"?T{nonce} {span[0]} -1(?:,-1){{{span[1] - 1}}}', listvar):
+                await asyncio.sleep(.25)
+                async with action_lock:
+                    if epoch != state["plan_epoch"] or gen != link._gen or state["loading"] or not link.ready:
+                        return dmx_seconds
+                    ok, listvar = await link.send("ListVar", quiet=True, gen=gen)
+                    dmx = parse_dmx(listvar, span=span, nonce=nonce) if ok else {}
         finally:
             export_extra.difference_update(lines)
         if epoch != state["plan_epoch"] or gen != link._gen or state["loading"] or not link.ready:
@@ -2414,6 +2464,10 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
             else:
                 state["dmx_read"]["reason"] = "MA2 отказал в чтении DMX; следующая попытка не раньше чем через 30 с"
             return READ_RETRY_S if len(chunks) == 1 else pause
+        if ok and not dmx and not unreadable:
+            if expire_dmx():
+                await broadcast(shown_msg())
+            return pause
         # Missing/unreadable channels cease to be evidence. Other chunks age independently.
         for a in list(state["dmx"]):
             if span[0] <= a < span[0] + span[1] or now - dmx_cycle["seen"].get(a, 0) >= dmx_ttl():
@@ -4432,6 +4486,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                         speed_master=speed_master,
                         step_fade=float(step_fade),
                     )
+                    if state["bpm"] is None or state["bpm"] <= 0:
+                        bpm_line = f"SpecialMaster {speed_master} At 120"
+                        if not guard(bpm_line):
+                            await send_chaser(bpm_line)
+                            state["bpm"] = 120.0
+                            await broadcast({"bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"]})
                     entry = {
                         **new_scene(ex, label),
                         "named": True,
@@ -4593,6 +4653,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             step_fade=float(step_fade),
                             clear_after=True,
                         )
+                        if state["bpm"] is None or state["bpm"] <= 0:
+                            bpm_line = f"SpecialMaster {speed_master} At 120"
+                            if not guard(bpm_line):
+                                await send_gen(bpm_line)
+                                state["bpm"] = 120.0
+                                await broadcast({"bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"]})
                     finally:
                         chaser_draft_execs.discard(ex)
                     entry = {
@@ -4837,6 +4903,12 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                             step_fade=float(step_fade),
                             clear_after=True,
                         )
+                        if state["bpm"] is None or state["bpm"] <= 0:
+                            bpm_line = f"SpecialMaster {speed_master} At 120"
+                            if not guard(bpm_line):
+                                await send_draft(bpm_line)
+                                state["bpm"] = 120.0
+                                await broadcast({"bpm": state["bpm"], "speed_master": effective_speed_master(settings, cfg)["id"]})
                         scenes = list(cfg["scenes"])
                         entry = {
                             **new_scene(ex, label),
@@ -5496,15 +5568,25 @@ def create_app(cfg: dict, mock: bool, config_path: str, settings: dict | None = 
                 # Never advance to a later revision published by another client during broadcast.
                 sessions[ws]["legacy_revision"] = op["result_legacy_revision"]
         record(ws, text, reply)
-        if (not mock and reply and not reply.get("ok")
-                and reply.get("code") not in ("disconnected", "halted", "action_blocked", "plan_revision")
-                and getattr(app.state, "auto_diag_report", None)):
-            spawn(app.state.auto_diag_report(f"{a or 'action'}:{reply.get('code') or 'error'}"))
         try:
             if reply and ws in clients:
                 await ws.send_json(reply)
         except (WebSocketDisconnect, RuntimeError):
             pass
+        if (not mock and reply and not reply.get("ok")
+                and reply.get("code") not in ("disconnected", "halted", "action_blocked", "plan_revision")
+                and getattr(app.state, "auto_diag_report", None)):
+            async def report_safely():
+                try:
+                    await app.state.auto_diag_report(f"{a or 'action'}:{reply.get('code') or 'error'}")
+                except Exception:
+                    log.exception("automatic diagnostic report failed")
+            try:
+                task = asyncio.create_task(report_safely())
+                bg.add(task)
+                task.add_done_callback(bg.discard)
+            except Exception:
+                log.exception("automatic diagnostic scheduling failed")
     def operation_reply(op, reply):
         evidence = op["evidence"]
         outcome = ("unknown" if "unknown" in evidence or (op["a"] == "show_load" and state["show_load"].get("state") == "unknown") else

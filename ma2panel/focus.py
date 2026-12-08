@@ -181,7 +181,7 @@ def dmx_to_head_pos(
         is_16bit = is_16bit or bit16
         pf, pt = ch_spec.get("physfrom"), ch_spec.get("physto")
         if _finite_number(pf) and _finite_number(pt) and float(pf) != float(pt):
-            lo, hi = float(pf), float(pt)
+            lo, hi = min(float(pf), float(pt)), max(float(pf), float(pt))
         else:
             lo, hi = attr_bounds(attr, cfg)
         deg = round(lo + norm * (hi - lo), 2)
@@ -225,7 +225,7 @@ def head_pos_to_dmx(
         deg = pct_to_deg(attr, values[attr], cfg)
         pf, pt = ch_spec.get("physfrom"), ch_spec.get("physto")
         if _finite_number(pf) and _finite_number(pt) and float(pf) != float(pt):
-            lo, hi = float(pf), float(pt)
+            lo, hi = min(float(pf), float(pt)), max(float(pf), float(pt))
         else:
             lo, hi = attr_bounds(attr, cfg)
         norm = max(0.0, min(1.0, (deg - lo) / (hi - lo))) if hi != lo else 0.5

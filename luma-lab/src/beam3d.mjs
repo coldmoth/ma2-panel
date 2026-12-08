@@ -25,3 +25,20 @@ export function intersectHallBeam3D({ origin, directionRad, tiltDeg, hall }) {
   }
   return best;
 }
+
+export function visibleHallBeamTarget({ origin, directionRad, tiltDeg, hall, minThrowM = 2.2 }) {
+  const hit = intersectHallBeam3D({ origin, directionRad, tiltDeg, hall });
+  const h = Number.isFinite(hall?.ceilingHeight) ? clamp(hall.ceilingHeight, 2, 30) : 6;
+  if (hit && !(origin.z >= h - 1e-4 && Math.abs(tiltDeg) > 90) && hit.distance >= 0.25) return hit;
+  const w = hall?.w || 18, d = hall?.d || 24;
+  const x = clamp(origin.x, 0, 1) * w, y = clamp(origin.y, 0, 1) * d;
+  const dir = directionRad + (tiltDeg < 0 ? Math.PI : 0);
+  let dx = Math.cos(dir), dy = Math.sin(dir);
+  // At a boundary, turn inward so the fallback has a visible extent.
+  if ((x <= 1e-6 && dx < 0) || (x >= w - 1e-6 && dx > 0)) dx = -dx;
+  if ((y <= 1e-6 && dy < 0) || (y >= d - 1e-6 && dy > 0)) dy = -dy;
+  const tx = dx > 1e-9 ? (w - x) / dx : dx < -1e-9 ? -x / dx : Infinity;
+  const ty = dy > 1e-9 ? (d - y) / dy : dy < -1e-9 ? -y / dy : Infinity;
+  const distance = Math.min(minThrowM, tx, ty);
+  return { x: (x + dx * distance) / w, y: (y + dy * distance) / d, z: clamp(origin.z ?? 0, 0, h), distance, surface: "grazing" };
+}

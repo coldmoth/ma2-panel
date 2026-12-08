@@ -25,6 +25,8 @@ class Relay:
                 raise UploadError('relay_conflict')
             if response.status == 429 or response.status == 507:
                 raise UploadError('relay_limit')
+            if response.status in (400, 422):
+                raise UploadError('relay_rejected')
             if not 200 <= response.status < 300:
                 raise UploadError('relay_http')
             raw = response.read(8193)
