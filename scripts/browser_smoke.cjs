@@ -27,10 +27,17 @@ async function screenshot(page, name) {
 }
 async function cutConnection(page, context, ready, offlineCheck, frames) {
   const selection = await page.evaluate(() => typeof state === 'object' ? state.selection?.slice() : null);
+  // Close active WebSockets while loopback can finish the close handshake so
+  // ws.onclose fires deterministically, then go offline before reconnect (1.5-2s).
+  await page.evaluate(() => Promise.all(window.__smokeSockets.map(ws =>
+    ws.readyState === WebSocket.CLOSED ? null : new Promise(resolve => {
+      const done = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(done, 2000);
+      ws.addEventListener('close', done, {once: true});
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close();
+    })
+  )));
   await context.setOffline(true);
-  // Network emulation does not reliably close an already-open WS in every engine.
-  // Explicitly close the actual native socket while the reconnect path is offline.
-  await page.evaluate(() => window.__smokeSockets.forEach(ws => ws.close()));
   await offlineCheck();
   await screenshot(page, page.__smokeName + '-offline');
   const before = frames.length;

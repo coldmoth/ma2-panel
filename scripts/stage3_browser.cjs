@@ -157,7 +157,8 @@ const [url,,output]=process.argv.slice(2),results=[];
    await bo.tap();
    await page.waitForFunction(()=>!busy('blackout'));assert.equal(frames.filter(a=>a.a==='blackout').length,beforeBO+1);
    // Offline must clear measured light, pending gestures and expose reconnect status.
-   await ctx.setOffline(true);await page.evaluate(()=>state.ws.close());
+   await page.evaluate(()=>state.ws.readyState===WebSocket.CLOSED?null:new Promise(r=>{const d=()=>{clearTimeout(t);r();};const t=setTimeout(d,2000);state.ws.addEventListener('close',d,{once:true});state.ws.close();}));
+   await ctx.setOffline(true);
    await page.waitForFunction(()=>!connected() && document.getElementById('blackout').disabled);
    assert(await bo.isDisabled());assert.equal(await page.locator('.live-plan .fx.lit').count(),0);
    assert.match(await page.locator('#top-link').innerText(),/Нет связи/);

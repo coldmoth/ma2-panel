@@ -143,3 +143,50 @@ def test_next_update_observes_previous_completion_before_replacing_operation(tmp
         response = client.post('/api/update/start', headers={'X-Update': '1'}, json={'version': 'v3.3.2-rc.1'})
         assert response.status_code == 200, response.text
         assert observed == ['a' * 32]
+
+
+def test_list_releases_filters_and_compares_without_quality_requests(monkeypatch):
+    old = metadata('v3.3.0')
+    old['assets'].pop()
+    records = [metadata('v3.4.0'), metadata('v3.4.1-beta.1'), metadata('v3.3.9'), old,
+               metadata('v9.0.0', draft=True), metadata('v3.4.1-beta.01')]
+    calls = transport(monkeypatch, records)
+    monkeypatch.setattr(bu, 'release_info', lambda _: pytest.fail('must not fetch proofs'))
+    items = bu.list_releases('3.4.0+build')
+    assert [(x['version'], x['relation']) for x in items] == [
+        ('v3.4.1-beta.1', 'newer'), ('v3.4.0', 'current'), ('v3.3.9', 'older')]
+    assert items[1]['is_current'] and len(calls) == 1
+
+
+def test_select_version_validates_and_checks_runtime(monkeypatch):
+    data = metadata('v3.4.0')
+    monkeypatch.setattr(bu, 'fetch_json', lambda url: data)
+    monkeypatch.setattr(bu, 'release_info', lambda d: {'version': d['tag_name'], 'quality': {'runtime': {'python': '3.12'}}})
+    assert bu.select_version('v3.4.0', {'python': '3.12'})['version'] == 'v3.4.0'
+    with pytest.raises(update.UpdateError, match='несовместима'):
+        bu.select_version('v3.4.0', {'python': '3.13'})
+    for invalid in [metadata('v3.4.0', draft=True), metadata('v3.3.0')]:
+        monkeypatch.setattr(bu, 'fetch_json', lambda url: invalid)
+        with pytest.raises(update.UpdateError, match='недоступен'):
+            bu.select_version('v3.4.0')
+
+
+def test_release_and_downgrade_endpoints(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    app = FastAPI()
+    (tmp_path / 'VERSION').write_text('3.5.0-beta.2')
+    bu.register(app, tmp_path, lambda _: True, None, None, None, lambda: {}, lambda: {'ports': [8080]}, lambda: False)
+    monkeypatch.setattr(bu, 'supported_platform', lambda: True)
+    monkeypatch.setattr(bu, 'list_releases', lambda current: [{'version': 'v3.4.0'}])
+    calls = []
+    monkeypatch.setattr(app.state.updater, 'begin', lambda *args, **kwargs: calls.append((args, kwargs)) or {'phase': 'downloading'})
+    with TestClient(app, base_url='http://localhost') as client:
+        assert client.post('/api/update/releases').status_code == 403
+        assert client.post('/api/update/releases', headers={'X-Update': '1'}).json()['releases'][0]['version'] == 'v3.4.0'
+        headers = {'X-Update': '1'}
+        assert client.post('/api/update/start', headers=headers, json={'version': 'v3.4.0'}).status_code == 400
+        for tag in ('v3.4.0', 'v3.5.0-beta.1'):
+            assert client.post('/api/update/start', headers=headers, json={'version': tag, 'allow_downgrade': True}).status_code == 200
+            assert calls[-1][1]['allow_downgrade'] is True
+        assert client.post('/api/update/start', headers=headers, json={'version': 'v3.5.0-beta.2', 'allow_downgrade': True}).status_code == 400

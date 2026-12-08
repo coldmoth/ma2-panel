@@ -4,6 +4,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { SelectableCard } from "@astryxdesign/core/SelectableCard";
@@ -197,6 +198,11 @@ function ClassicFallbackTools({ withEmbedded = false }) {
   );
 }
 
+function formatReleaseDate(value) {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : "";
+}
+
 function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
   const { t } = useLanguage();
 
@@ -215,6 +221,12 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
   const [checking, setChecking] = useState(false);
   const [starting, setStarting] = useState(false);
   const [channelSaving, setChannelSaving] = useState(false);
+  const [releases, setReleases] = useState([]);
+  const [releasesLoaded, setReleasesLoaded] = useState(false);
+  const [releasesLoading, setReleasesLoading] = useState(false);
+  const [releasesError, setReleasesError] = useState("");
+  const [releaseFilter, setReleaseFilter] = useState("all");
+  const [confirmRelease, setConfirmRelease] = useState(null);
 
   const mountedRef = useRef(true);
   const pollTimerRef = useRef(null);
@@ -275,6 +287,7 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
       setPhaseError(data.error ? String(data.error) : "");
       setMessage("");
       if (UPDATE_TERMINAL_PHASES.has(nextPhase)) {
+        if (nextPhase === "completed" || nextPhase === "rolled_back") setReleasesLoaded(false);
         if (nextPhase !== "idle") setAvailable(null);
       }
       if (isBusy) {
@@ -407,20 +420,52 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
     }
   }
 
+  async function loadReleases() {
+    if (busyRef.current || posting || releasesLoading) return;
+    setReleasesLoading(true);
+    setReleasesError("");
+    try {
+      const data = await updateRequest("/api/update/releases", true);
+      if (!mountedRef.current) return;
+      setReleases(Array.isArray(data.releases) ? data.releases : []);
+      setCompatibleInstallation(Boolean(data.compatible_installation));
+      if (data.current) setCurrentVersion(data.current);
+      setReleasesLoaded(true);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      if (error?.status === 403) setLocalOnly403(true);
+      else setReleasesError(error?.message || String(error));
+    } finally {
+      if (mountedRef.current) setReleasesLoading(false);
+    }
+  }
+  function handleVersionsToggle(open) {
+    if (open && !releasesLoaded && !releasesLoading) loadReleases();
+  }
+  const filteredReleases = releases.filter((rel) => releaseFilter === "all" || (releaseFilter === "beta" ? rel.prerelease : !rel.prerelease));
+  const isDowngrade = confirmRelease?.relation === "older";
+  async function handleInstallRelease(rel) {
+    if (!rel || rel.is_current || !compatibleInstallation || busy || posting || busyRef.current) return;
+    setConfirmRelease(null);
+    await startUpdate(rel.version, true);
+  }
   async function handleStartUpdate() {
-    if (!canStartUpdate || !available?.version) return;
-    const chosenVersion = available.version;
+    if (!canStartUpdate || !available?.version || busyRef.current) return;
+    await startUpdate(available.version, false);
+  }
+  async function startUpdate(chosenVersion, allowDowngrade) {
     setPosting(true);
     setStarting(true);
     busyRef.current = true;
     setPhaseError("");
     setMessage("");
     try {
-      const data = await updateRequest("/api/update/start", true, { version: chosenVersion });
+      const data = await updateRequest("/api/update/start", true, allowDowngrade ? { version: chosenVersion, allow_downgrade: true } : { version: chosenVersion });
       if (!mountedRef.current) return;
       const nextPhase = UPDATE_KNOWN_PHASES.has(data.phase) ? data.phase : "downloading";
       busyRef.current = !UPDATE_TERMINAL_PHASES.has(nextPhase);
       setPhase(nextPhase);
+      if (nextPhase === "completed" || nextPhase === "rolled_back") setReleasesLoaded(false);
       if (data.current) setCurrentVersion(data.current);
       if (data.error) setPhaseError(String(data.error));
       if (busyRef.current) {
@@ -432,6 +477,9 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
       if (error?.status === 403) {
         busyRef.current = false;
         setLocalOnly403(true);
+      } else if (error?.status === 400 || error?.status === 409) {
+        busyRef.current = false;
+        setPhaseError(error?.message || String(error));
       } else {
         // Never retry POST /api/update/start — only poll GET /api/update/status.
         setPhase("waiting");
@@ -548,6 +596,38 @@ function ProgramUpdateCard({ isMock, bridgeVersion, isLocal }) {
               onClick={handleStartUpdate}
             />
           </div>
+          <Collapsible trigger={t("settings.updateVersionsTitle")} defaultIsOpen={false} onOpenChange={handleVersionsToggle} className="update-versions-collapsible">
+            <div className="update-versions-content">
+              <p className="update-versions-hint">{t("settings.updateVersionsHint")}</p>
+              <div className="update-versions-toolbar">
+                <SegmentedControl value={releaseFilter} onChange={setReleaseFilter} label={t("settings.updateVersionsFilterLabel")} layout="fill" size="sm">
+                  <SegmentedControlItem value="all" label={t("settings.updateFilterAll")} />
+                  <SegmentedControlItem value="stable" label={t("settings.updateFilterStable")} />
+                  <SegmentedControlItem value="beta" label={t("settings.updateFilterBeta")} />
+                </SegmentedControl>
+                <Button type="button" label={t("settings.updateVersionsRefresh")} variant="secondary" size="sm" isLoading={releasesLoading} isDisabled={busy || posting || releasesLoading} onClick={loadReleases} />
+              </div>
+              {releasesError && <Banner status="error" title={releasesError} />}
+              {releasesLoaded && !compatibleInstallation && <Banner status="warning" title={t("settings.updateIncompatibleHint")} />}
+              {releasesLoading && releases.length === 0 ? <p>{t("settings.updateVersionsLoading")}</p> : releasesLoaded && filteredReleases.length === 0 ? <p>{t("settings.updateVersionsEmpty")}</p> : (
+                <div className="update-versions-list">{filteredReleases.map((rel) => (
+                  <div className={`update-version-row${rel.is_current ? " update-version-row--current" : ""}`} key={rel.version}>
+                    <div className="update-version-info"><div className="update-version-meta"><strong>{rel.version}</strong><Badge variant={rel.prerelease ? "warning" : "success"} label={t(rel.prerelease ? "settings.updateBadgeBeta" : "settings.updateBadgeStable")} />{rel.is_current && <Badge variant="neutral" label={t("settings.updateCurrentBadge")} />}<span>{formatReleaseDate(rel.published_at)}</span></div>{rel.name && rel.name !== rel.version && <span className="update-version-name">{rel.name}</span>}</div>
+                    <Button type="button" size="sm" variant={rel.relation === "older" ? "secondary" : "primary"} label={t(rel.is_current ? "settings.updateCurrentBadge" : rel.relation === "older" ? "settings.updateRollbackAction" : "settings.updateInstallAction")} isDisabled={rel.is_current || !compatibleInstallation || busy || posting} onClick={() => setConfirmRelease(rel)} />
+                  </div>
+                ))}</div>
+              )}
+            </div>
+          </Collapsible>
+          {confirmRelease && <Dialog isOpen={Boolean(confirmRelease)} onOpenChange={(open) => { if (!open && !starting) setConfirmRelease(null); }} width={480} purpose="form" className="update-confirm-dialog">
+            <DialogHeader title={t(isDowngrade ? "settings.updateConfirmRollbackTitle" : "settings.updateConfirmInstallTitle")} subtitle={t("settings.updateConfirmTransition", { from: currentVersion, to: confirmRelease.version })} onOpenChange={(open) => { if (!open && !starting) setConfirmRelease(null); }} hasDivider />
+            <div className="update-confirm-body">
+              <div className="update-version-meta"><Badge variant={confirmRelease.prerelease ? "warning" : "success"} label={t(confirmRelease.prerelease ? "settings.updateBadgeBeta" : "settings.updateBadgeStable")} /><span>{formatReleaseDate(confirmRelease.published_at)}</span></div>
+              {isDowngrade ? <Banner status="warning" title={t("settings.updateRollbackWarnTitle")} description={t("settings.updateRollbackWarnDesc")} /> : <Banner status="info" title={t("settings.updateReadyHint")} />}
+              {confirmRelease.notes && <div className="update-confirm-notes">{confirmRelease.notes}</div>}
+              <div className="update-confirm-actions"><Button type="button" label={t("common.cancel")} variant="secondary" size="sm" isDisabled={starting} onClick={() => setConfirmRelease(null)} /><Button type="button" label={t(isDowngrade ? "settings.updateConfirmRollbackBtn" : "settings.updateConfirmInstallBtn", { version: confirmRelease.version })} variant="primary" size="sm" isLoading={starting} isDisabled={busy || posting} onClick={() => handleInstallRelease(confirmRelease)} /></div>
+            </div>
+          </Dialog>}
         </div>
       )}
     </Card>

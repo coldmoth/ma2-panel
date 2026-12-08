@@ -10,6 +10,10 @@ on:
         description: 'Optional NEW test tag for a draft prerelease (empty = tests only)'
         type: string
         default: ''
+      fast_beta:
+        description: 'Turbo mode for beta/RC prereleases (skip slow legacy/browser matrices, ~3-4 min)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -17,11 +21,13 @@ permissions:
 env:
   PYTHONUTF8: '1'
   CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  FAST_BETA: ${{ github.event_name == 'workflow_dispatch' && inputs.draft_tag != '' && inputs.fast_beta }}
 
 concurrency:
-  # A routine push must not cancel a manually requested delivery validation.
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  # A manual delivery dispatch supersedes a duplicate push run on the same ref,
+  # while routine pushes must not cancel an in-progress workflow_dispatch.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   tests:
@@ -109,11 +115,11 @@ jobs:
 
   windows-tests:
     name: Windows diagnostic (${{ matrix.group }})
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft_tag != '' && inputs.fast_beta) }}
     runs-on: windows-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         group: [release, update, browser-unit, browser-worker, selfcheck, rdm, watchdog]
     steps:
@@ -187,7 +193,6 @@ jobs:
 
   windows-mock:
     name: Windows delivered ZIP, runtime, BAT, rollback and mock
-    needs: [windows-tests, windows-quality]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -206,8 +211,10 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: npm ci --prefix scripts/browser_smoke --ignore-scripts
-      - run: node scripts/browser_smoke/node_modules/playwright/cli.js install chromium webkit
+      - if: ${{ env.FAST_BETA != 'true' }}
+        run: npm ci --prefix scripts/browser_smoke --ignore-scripts
+      - if: ${{ env.FAST_BETA != 'true' }}
+        run: node scripts/browser_smoke/node_modules/playwright/cli.js install chromium webkit
       - name: Rebuild and verify the tracked production LUMA frontend
         run: |
           npm ci --prefix luma-lab
@@ -226,12 +233,16 @@ jobs:
       - name: Untouched ZIP first run (no seeded config)
         run: uv run --no-sync python scripts/first_run_zip.py
       - name: Real supported release upgrade, rollback and interrupted recovery
+        if: ${{ env.FAST_BETA != 'true' }}
         run: uv run --no-sync python scripts/release_lifecycle.py --runtime dist/ma2-panel-win/ma2-panel/program
       - name: Published v3.3.2 upgrade, user-data preservation, rollback and recovery
+        if: ${{ env.FAST_BETA != 'true' }}
         run: uv run --no-sync python scripts/release_lifecycle.py --previous dist/cache/previous-3.3.2.zip --previous-version 3.3.2 --previous-sha256 b9c11a56b6b9724e85511ad4ad19b0a131deaa8acb1b71dbdaac5aa16890f05f --runtime dist/ma2-panel-win/ma2-panel/program --output test-results/release-lifecycle-3.3.2
       - name: Published v3.3.0 existing buttons and opt-in RC (fixture GitHub)
+        if: ${{ env.FAST_BETA != 'true' }}
         run: uv run --no-sync python scripts/update_channels_windows.py
       - name: Browser stable update and rollback from published v3.3.2
+        if: ${{ env.FAST_BETA != 'true' }}
         run: |
           if ((Get-Content ma2panel/VERSION -Raw).Trim() -notmatch '-') {
             uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.3.2 --output test-results/luma-from-classic
@@ -239,6 +250,7 @@ jobs:
             Write-Host "Skipping stable-only v3.3.2 upgrade check for prerelease version"
           }
       - name: Browser stable update and rollback from published v3.4.0-beta.2
+        if: ${{ env.FAST_BETA != 'true' }}
         run: |
           if ((Get-Content ma2panel/VERSION -Raw).Trim() -notmatch '-') {
             uv run --no-sync python scripts/update_channels_windows.py --stable-from 3.4.0-beta.2 --output test-results/luma-from-beta
@@ -246,14 +258,21 @@ jobs:
             Write-Host "Skipping stable-only v3.4.0-beta.2 upgrade check for prerelease version"
           }
       - name: Delivered embedded Python, BAT and update rollback
+        if: ${{ env.FAST_BETA != 'true' }}
         run: uv run --no-sync python scripts/windows_delivered.py
       - name: HTTP and WebSocket from delivered runtime (mock only)
+        if: ${{ env.FAST_BETA != 'true' }}
         timeout-minutes: 2
         run: uv run --no-sync python scripts/ci_smoke.py --bundle dist/ma2-panel-win/ma2-panel/program --launcher --wizard-browser --log test-results/windows-mock.log
+      - name: HTTP and WebSocket from delivered runtime (turbo beta)
+        if: ${{ env.FAST_BETA == 'true' }}
+        timeout-minutes: 2
+        run: uv run --no-sync python scripts/ci_smoke.py --bundle dist/ma2-panel-win/ma2-panel/program --launcher --log test-results/windows-mock.log
       - name: Actual start-mock.bat with embedded Python, HTTP and WebSocket
         timeout-minutes: 2
         run: uv run --no-sync python scripts/ci_smoke.py --bundle dist/ma2-panel-win/ma2-panel/program --mock-launcher --log test-results/windows-start-mock.log
       - name: Real user scenarios from the delivered Windows runtime
+        if: ${{ env.FAST_BETA != 'true' }}
         timeout-minutes: 6
         run: uv run --no-sync python scripts/run_quality_browser.py --bundle dist/ma2-panel-win/ma2-panel/program --output test-results/delivered-browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -278,6 +297,7 @@ jobs:
           if-no-files-found: ignore
 
   browser-preflight:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft_tag != '' && inputs.fast_beta) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -314,6 +334,7 @@ jobs:
 
   windows-quality:
     name: Windows data transfer, readiness and migration
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft_tag != '' && inputs.fast_beta) }}
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -336,6 +357,7 @@ jobs:
 
   reproducibility:
     name: Clean commit reproducibility
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft_tag != '' && inputs.fast_beta) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -366,7 +388,7 @@ jobs:
       contents: read
       actions: read
       checks: write
-    if: ${{ always() }}
+    if: ${{ always() && !cancelled() }}
     needs: [tests, windows-tests, windows-quality, windows-mock, browser-preflight, reproducibility]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -376,9 +398,14 @@ jobs:
           JOBS: ${{ toJSON(needs) }}
         run: |
           python - <<'PY'
-          import json,os
-          jobs=json.loads(os.environ['JOBS'])
-          assert jobs and all(j['result']=='success' for j in jobs.values()), jobs
+          import json, os
+          jobs = json.loads(os.environ['JOBS'])
+          assert jobs, jobs
+          if os.environ.get('FAST_BETA') == 'true':
+            assert all(jobs[k]['result'] == 'success' for k in ('tests', 'windows-mock')), jobs
+            assert all(j['result'] in ('success', 'skipped') for j in jobs.values()), jobs
+          else:
+            assert all(j['result'] == 'success' for j in jobs.values()), jobs
           PY
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

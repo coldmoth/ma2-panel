@@ -32,6 +32,7 @@ else:
 
 REPO = 'coldmoth/ma2-panel'
 API = f'https://api.github.com/repos/{REPO}/releases/latest'
+TAG_PATTERN = re.compile(r'v?\d+\.\d+\.\d+(?:-(?:rc|beta)\.(?:0|[1-9][0-9]*))?')
 TERMINAL = {'idle', 'completed', 'rolled_back', 'failed'}
 TRUSTED_HOSTS = {'api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
 
@@ -147,6 +148,77 @@ def release_info(data):
     return {'version': tag, 'url': assets[names[0]], 'checksum_url': assets[names[1]], 'notes': notes[:8000], 'quality': quality}
 
 
+def _validated_release_assets(data):
+    if not isinstance(data, dict) or data.get('draft') is not False or type(data.get('prerelease')) is not bool:
+        raise update.UpdateError('Неверные метаданные GitHub-релиза')
+    tag = data.get('tag_name')
+    if not isinstance(tag, str) or not TAG_PATTERN.fullmatch(tag):
+        raise update.UpdateError('Недопустимая версия релиза')
+    key = version_key(tag)
+    test = not key[3]
+    if data['prerelease'] != test:
+        raise update.UpdateError('Неверный канал релиза')
+    records = data.get('assets')
+    if not isinstance(records, list) or any(not isinstance(a, dict) or not isinstance(a.get('name'), str) or not isinstance(a.get('browser_download_url'), str) or not a['name'] or not a['browser_download_url'] for a in records):
+        raise update.UpdateError('Неверные метаданные GitHub-релиза')
+    assets = {a['name']: a['browser_download_url'] for a in records}
+    if len(assets) != len(records):
+        raise update.UpdateError('Повторные файлы релиза')
+    for name in ('ma2-panel-update.zip', 'ma2-panel-update.zip.sha256', 'quality.json' if test else release_quality.NAME):
+        if assets.get(name) != f'https://github.com/{REPO}/releases/download/{tag}/{name}':
+            raise update.UpdateError('Недопустимый источник обновления')
+    return assets
+
+
+def list_releases(current=None):
+    try:
+        cur_key = version_key(current) if current is not None else None
+    except update.UpdateError:
+        cur_key = None
+    items = []
+    for page in range(1, 11):
+        batch = fetch_json(API.removesuffix('/latest') + f'?per_page=100&page={page}')
+        if not isinstance(batch, list):
+            raise update.UpdateError('Неверный список релизов GitHub')
+        for data in batch:
+            try:
+                _validated_release_assets(data)
+                tag = data['tag_name']
+                key = version_key(tag)
+            except update.UpdateError:
+                continue
+            test = not key[3]
+            items.append({'version': tag, 'channel': 'beta' if test else 'stable', 'prerelease': test,
+                          'name': (data.get('name') or tag)[:120] if isinstance(data.get('name'), str) else tag,
+                          'published_at': data.get('published_at') if isinstance(data.get('published_at'), str) else '',
+                          'notes': (data.get('body') or '')[:4000] if isinstance(data.get('body'), str) else '',
+                          'is_current': cur_key is not None and key == cur_key,
+                          'relation': ('current' if key == cur_key else ('newer' if key > cur_key else 'older')) if cur_key is not None else 'other'})
+        if len(batch) < 100:
+            break
+    else:
+        raise update.UpdateError('Список релизов слишком большой; проверка не завершена')
+    return sorted(items, key=lambda item: version_key(item['version']), reverse=True)
+
+
+def select_version(tag, runtime=None):
+    try:
+        if not isinstance(tag, str) or not TAG_PATTERN.fullmatch(tag):
+            raise update.UpdateError('Недопустимая версия релиза')
+        key = version_key(tag)
+    except update.UpdateError as exc:
+        raise update.UpdateError('Недопустимая версия релиза') from exc
+    data = fetch_json(API.removesuffix('/latest') + '/tags/' + urllib.parse.quote(tag, safe=''))
+    if (not isinstance(data, dict) or data.get('draft') is not False or type(data.get('prerelease')) is not bool
+            or data.get('tag_name') != tag or data['prerelease'] != (not key[3])):
+        raise update.UpdateError('Выбранный релиз недоступен для установки')
+    _validated_release_assets(data)
+    info = release_info(data)
+    if runtime is not None and info['quality'].get('runtime') != runtime:
+        raise update.UpdateError('Выбранная версия несовместима с текущим окружением Python/lib; нужен полный Windows-комплект')
+    return info
+
+
 def latest(include_test=False, current=None, runtime=None):
     if include_test:
         records = []
@@ -172,7 +244,7 @@ def latest(include_test=False, current=None, runtime=None):
             continue
         test = not key[3]
         # GitHub tags are canonical; legacy spellings are only accepted in VERSION.
-        if not re.fullmatch(r'v?\d+\.\d+\.\d+(?:-(?:rc|beta)\.(?:0|[1-9][0-9]*))?', tag):
+        if not TAG_PATTERN.fullmatch(tag):
             continue
         if data['prerelease'] != test or (test and not include_test):
             continue
@@ -243,7 +315,7 @@ def release_lock(root):
     update.remove(Path(root) / '.updates/browser.lock')
 
 
-def prepare(root, ident, info):
+def prepare(root, ident, info, allow_downgrade=False):
     root = Path(root)
     if not supported_platform():
         raise update.UpdateError('Онлайн-установка поддерживается только в Windows x64')
@@ -269,15 +341,15 @@ def prepare(root, ident, info):
         verify_quality(info, archive)
     except (ValueError, TypeError, KeyError, zipfile.BadZipFile) as exc:
         raise update.UpdateError('Свидетельство качества не подтверждено: ' + str(exc)) from exc
+    if version_key(manifest['version']) == version_key(update.version(root)):
+        raise update.UpdateError('Эта версия уже установлена')
     if info.get('version') and (version_key(manifest['version']) != version_key(info['version'])
-                               or not newer(info['version'], update.version(root))):
+                               or (not allow_downgrade and not newer(info['version'], update.version(root)))):
         raise update.UpdateError('Версия пакета не соответствует новому релизу')
     # Room for stage, original program, new rollback copy and user backup.
     need = sum(p.stat().st_size for p in root.rglob('*') if p.is_file() and not p.is_symlink() and '.updates' not in p.relative_to(root).parts)
     if shutil.disk_usage(root).free < need * 3 + archive.stat().st_size * 4 + 16 * 1024 * 1024:
         raise update.UpdateError('Недостаточно свободного места для обновления и копий')
-    if manifest['version'] == update.version(root):
-        raise update.UpdateError('Эта версия уже установлена')
     return archive, manifest
 
 
@@ -517,7 +589,7 @@ class Updater:
         self.select = select or latest
         self.task = None
 
-    def begin(self, gate, stop, launch_spec, expected_version=None):
+    def begin(self, gate, stop, launch_spec, expected_version=None, allow_downgrade=False, select=None):
         work = update.transaction(self.root)
         recover_pending(self.root)
         ident = uuid.uuid4().hex
@@ -527,19 +599,19 @@ class Updater:
                 raise update.UpdateError('Не удалось запустить обновление: осталась блокировка .updates/browser.lock')
             return current
         progress(self.root, ident, 'downloading', owner=os.getpid(), error='')
-        self.task = asyncio.create_task(self._run(ident, gate, stop, launch_spec, expected_version))
+        self.task = asyncio.create_task(self._run(ident, gate, stop, launch_spec, expected_version, allow_downgrade, select or self.select))
         return status(self.root)
 
-    async def _run(self, ident, gate, stop, launch_spec, expected_version):
+    async def _run(self, ident, gate, stop, launch_spec, expected_version, allow_downgrade=False, select=None):
         closed = False
         child = None
         try:
-            info = await asyncio.to_thread(self.select)
+            info = await asyncio.to_thread(select or self.select)
             if info is None:
                 raise update.UpdateError('Новых обновлений в выбранном канале нет')
             if expected_version is not None and info['version'] != expected_version:
                 raise update.UpdateError('Релиз изменился. Повторите проверку и подтвердите новую версию')
-            archive, manifest = await asyncio.to_thread(prepare, self.root, ident, info)
+            archive, manifest = await asyncio.to_thread(prepare, self.root, ident, info, **({'allow_downgrade': True} if allow_downgrade else {}))
             progress(self.root, ident, 'validated', version=manifest['version'])
             if not await gate():
                 raise update.UpdateError('Панель занята. Дождитесь окончания действий и повторите')
@@ -732,6 +804,18 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
         except Exception as exc:
             return JSONResponse({'ok': False, 'err': str(exc)}, status_code=502)
 
+    @app.post('/api/update/releases')
+    async def update_releases(request: Request):
+        if not local(request, True):
+            return denied()
+        try:
+            current = update.version(root)
+            items = await asyncio.to_thread(list_releases, current)
+            return {'ok': True, 'current': current, 'releases': items,
+                    'compatible_installation': supported_platform() and (Path(root) / 'runtime.json').is_file()}
+        except Exception as exc:
+            return JSONResponse({'ok': False, 'err': str(exc)}, status_code=502)
+
     @app.get('/api/update/idle')
     def updater_idle(request: Request):
         if not local(request):
@@ -752,10 +836,18 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
         if not local(request, True):
             return denied()
         try:
-            chosen = (await request.json())['version']
-            if not isinstance(chosen, str) or not newer(chosen, update.version(root)):
+            body = await request.json()
+            chosen = body['version']
+            allow_downgrade = body.get('allow_downgrade', False)
+            if type(allow_downgrade) is not bool or not isinstance(chosen, str) or not TAG_PATTERN.fullmatch(chosen):
                 raise ValueError()
-        except (ValueError, KeyError, TypeError, update.UpdateError):
+            chosen_key = version_key(chosen)
+            current = update.version(root)
+            if allow_downgrade and chosen_key == version_key(current):
+                return JSONResponse({'ok': False, 'err': 'Эта версия уже установлена'}, status_code=400)
+            if not allow_downgrade and not newer(chosen, current):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError, AttributeError, update.UpdateError):
             return JSONResponse({'ok': False, 'err': 'Сначала проверьте и выберите новую версию'}, status_code=400)
         if not supported_platform():
             return JSONResponse({'ok': False, 'err': 'Нужен Windows x64'}, status_code=409)
@@ -767,7 +859,15 @@ def register(app, root, is_loopback, gate, reopen, stop, health_info, launch_spe
         if busy():
             return JSONResponse({'ok': False, 'err': 'Панель занята. Дождитесь окончания действий и повторите'}, status_code=409)
         try:
-            return {'ok': True, **manager.begin(gate, stop, {**spec, 'reopen': reopen}, chosen)}
+            if allow_downgrade:
+                def select_target():
+                    runtime_path = Path(root) / 'runtime.json'
+                    runtime = json.loads(runtime_path.read_text(encoding='utf-8')) if runtime_path.is_file() else None
+                    return select_version(chosen, runtime=runtime)
+                result = manager.begin(gate, stop, {**spec, 'reopen': reopen}, chosen, allow_downgrade=True, select=select_target)
+            else:
+                result = manager.begin(gate, stop, {**spec, 'reopen': reopen}, chosen)
+            return {'ok': True, **result}
         except update.UpdateError as exc:
             return JSONResponse({'ok': False, 'err': str(exc)}, status_code=409)
 
